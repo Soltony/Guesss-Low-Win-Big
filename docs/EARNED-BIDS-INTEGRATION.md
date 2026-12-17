@@ -6,7 +6,7 @@ GuessLow gives customers **free bids** for things they do with the bank. Free bi
 | --- | --- | --- |
 | **Core banking** | money arrives in a customer's account from another bank | `POST /api/integrations/deposits` |
 | **Core banking** | a deposit it already told us about is reversed | `POST /api/integrations/deposits/reversals` |
-| **Referral app** | someone a customer referred opens an account | `POST /api/integrations/referrals` |
+| **Referral app** | someone a customer referred opens or activates an account | `POST /api/integrations/referrals` |
 
 **Send every qualifying event and let GuessLow decide what it earns.** Thresholds, the number of bids awarded, caps and expiry are configured by GuessLow operations and change without notice to you. Do not filter by amount on your side: a deposit that earns nothing today may earn something under next month's campaign. Every event you send is recorded and answered, whether or not it earned anything.
 
@@ -161,31 +161,36 @@ Reversing the same deposit again returns the first reversal with `"replayed": tr
 
 ---
 
-## 4. Referral — account opened
+## 4. Referral — account opened or activated
 
 `POST /api/integrations/referrals`, sent by the **referral app**.
 
-Call this when a person referred through the NIBtera Super App opens their account. **Only the referrer earns free bids.** The person who opened the account gets nothing from this event.
+Call this when a person referred through the NIBtera Super App opens their account, and again when that account is activated. **Only the referrer earns free bids.** The person who opened the account gets nothing from this event.
 
 | Field | Type | Required | Notes |
 | --- | --- | --- | --- |
-| `referralId` | string | **yes** | Your unique id for this referral. 1–128 characters: letters, digits and `. _ : / -`. |
+| `eventType` | string | no | `ACCOUNT_OPENED` (the default when left out) or `ACCOUNT_ACTIVATED`. Any other value is refused. |
+| `referralId` | string | **yes** | Your unique id for this referral. 1–128 characters: letters, digits and `. _ : / -`. Send the **same** `referralId` on the opening and the activation call. |
 | `referrerPhone` | string | **yes** | Mobile number of the customer who made the referral. Same formats as above. |
 | `refereeAccountNumber` | string | **yes**, unless `refereePhone` is sent | The new account's full number, digits only. Spaces and dashes are ignored. A masked number such as `••••4321` is refused. GuessLow uses it to recognise a person referred twice. It never stores the full number: only the last four digits, and a one-way keyed fingerprint. |
 | `refereePhone` | string | no | Mobile number of the person who opened the account, if you have it. When sent, GuessLow also refuses self-referrals. |
-| `accountOpenedAt` | string | no | ISO-8601. |
+| `accountOpenedAt` | string | no | ISO-8601. Leave it out or send `null` when you do not know it. |
+| `accountActivatedAt` | string | no | ISO-8601. Normally filled on the activation call. |
 
 ```json
 {
+  "eventType": "ACCOUNT_OPENED",
   "referralId": "REF-000123",
-  "referrerPhone": "0911234567",
+  "referrerPhone": "+251911234567",
   "refereeAccountNumber": "1000987654321",
-  "accountOpenedAt": "2026-12-17T11:20:00+03:00"
+  "accountOpenedAt": "2026-12-17T11:20:00+03:00",
+  "accountActivatedAt": null
 }
 ```
 
 Rules GuessLow applies:
 
+- **A referral earns once, on the first call GuessLow receives for it**, whether that is `ACCOUNT_OPENED` or `ACCOUNT_ACTIVATED`. A referral that only ever reaches you as activated, with no opening date, earns on its activation call. The other call for the same `referralId` is answered with the original outcome and `"replayed": true`, and nothing is granted twice.
 - **A person can only be referred once.** GuessLow recognises them by `refereeAccountNumber`, or by `refereePhone` when no account number is sent. The first referral it receives for a person is the one rewarded. A later referral of the same person from anyone, under a different `referralId`, is answered `NOT_ELIGIBLE` with `reasonCode: "DUPLICATE_REFEREE"`. Send the account number the same way every time.
 - Referring yourself earns nothing (`SELF_REFERRAL`). GuessLow can only check this when `refereePhone` is sent. Without it, **the referral app must not send a referral where the referrer opened the account themselves.**
 
@@ -260,7 +265,7 @@ The customer is told about free bids by GuessLow (SMS, when enabled, and in the 
    - one below the threshold
    - the first deposit again (expect `replayed: true`)
    - a reversal
-   - for the referral app: a referral, the same referral again, and a second referral of the same person under a new `referralId` (expect `DUPLICATE_REFEREE`)
+   - for the referral app: a referral, the same referral again, its `ACCOUNT_ACTIVATED` call (expect `replayed: true`), and a second referral of the same person under a new `referralId` (expect `DUPLICATE_REFEREE`)
 4. Confirm each event appears under **Earned Bids → Partner events** in the GuessLow admin console, and that the wallet under **Customer wallets** shows the right balance.
 5. Agree a support contact on both sides. Quote `eventId`, or the `reference` from an error, in every support request.
 

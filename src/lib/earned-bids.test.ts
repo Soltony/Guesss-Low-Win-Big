@@ -55,6 +55,43 @@ describe('parseReferralPayload', () => {
     }
   });
 
+  it('takes the referral app payload as sent, opening or activation', () => {
+    const opened = parseReferralPayload({
+      eventType: 'ACCOUNT_OPENED',
+      referralId: 'cmf3k2x9a0001',
+      referrerPhone: '+251911234567',
+      refereeAccountNumber: '1000987654321',
+      accountOpenedAt: '2026-12-17T11:20:00+03:00',
+      accountActivatedAt: null,
+    });
+    expect(opened.eventType).toBe('ACCOUNT_OPENED');
+    expect(opened.referrerPhone).toBe('251911234567');
+    expect(opened.occurredAt?.toISOString()).toBe('2026-12-17T08:20:00.000Z');
+
+    const activated = parseReferralPayload({
+      eventType: 'account_activated',
+      referralId: 'cmf3k2x9a0001',
+      referrerPhone: '+251911234567',
+      refereeAccountNumber: '1000987654321',
+      accountOpenedAt: null,
+      accountActivatedAt: '2026-12-18T09:00:00+03:00',
+    });
+    expect(activated.eventType).toBe('ACCOUNT_ACTIVATED');
+    // No opening date: the activation date stands in for it.
+    expect(activated.occurredAt?.toISOString()).toBe('2026-12-18T06:00:00.000Z');
+  });
+
+  it('defaults to an opening, accepts no dates at all, and refuses other event types', () => {
+    const input = parseReferralPayload({ ...base, refereeAccountNumber: '1000987654321' });
+    expect(input.eventType).toBe('ACCOUNT_OPENED');
+    expect(input.occurredAt).toBeNull();
+    expect(
+      inputError(() =>
+        parseReferralPayload({ ...base, eventType: 'ACCOUNT_CLOSED', refereeAccountNumber: '1000987654321' })
+      ).field
+    ).toBe('eventType');
+  });
+
   it('still validates a referee phone that is sent', () => {
     expect(
       inputError(() =>

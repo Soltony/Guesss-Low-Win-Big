@@ -429,7 +429,7 @@ server-to-server API (`/api/integrations/*`, contract in
 | --- | --- | --- |
 | Core banking | Money arrives in a customer's account from another bank | `POST /api/integrations/deposits` |
 | Core banking | That deposit is reversed | `POST /api/integrations/deposits/reversals` |
-| Referral app | Someone the customer referred opens an account (the referrer earns) | `POST /api/integrations/referrals` |
+| Referral app | Someone the customer referred opens or activates an account (the referrer earns once) | `POST /api/integrations/referrals` |
 
 Each partner authenticates with its own API key, optionally an HMAC request
 signature and an IP allowlist (`src/lib/integration-auth.ts`). Every event is

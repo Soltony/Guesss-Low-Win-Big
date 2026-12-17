@@ -35,7 +35,7 @@ import type { Language } from './types';
  *
  * Two partners tell us when something worth rewarding happened — core banking
  * when money arrives in a customer's account from another bank, the referral
- * app when someone a customer referred opens an account. Each notification is
+ * app when someone a customer referred opens or activates an account. Each notification is
  * recorded once as an `EarningEvent`, judged against the configured rules and
  * caps, and — if it earned anything — becomes an `EarnedBidGrant`: a batch of
  * free bids in the customer's wallet, keyed by phone number.
@@ -552,7 +552,27 @@ export function parseDepositPayload(body: Record<string, unknown>): DepositInput
   };
 }
 
+/**
+ * What happened to the referred customer's account. The referral app reports
+ * the opening and, later, the activation of the same referral under the same
+ * referralId; whichever arrives first earns, and the other is answered as a
+ * retry of it. Anything else (a closure, say) is refused, never rewarded.
+ */
+export const REFERRAL_EVENT_TYPES = ['ACCOUNT_OPENED', 'ACCOUNT_ACTIVATED'] as const;
+export type ReferralEventType = (typeof REFERRAL_EVENT_TYPES)[number];
+
+function readReferralEventType(body: Record<string, unknown>): ReferralEventType {
+  const raw = readShortText(body, 'eventType', 32);
+  if (raw === null) return 'ACCOUNT_OPENED';
+  const value = raw.toUpperCase();
+  if (!(REFERRAL_EVENT_TYPES as readonly string[]).includes(value)) {
+    throw new EarningInputError('eventType', `eventType must be one of ${REFERRAL_EVENT_TYPES.join(', ')}.`);
+  }
+  return value as ReferralEventType;
+}
+
 export interface ReferralInput {
+  eventType: ReferralEventType;
   referralId: string;
   referrerPhone: string;
   /** Optional: the referral app may know the new customer only by their account. */
@@ -563,10 +583,12 @@ export interface ReferralInput {
    */
   refereeAccountNumber: string | null;
   refereeAccountMasked: string | null;
+  /** When the account was opened, else when it was activated; either may be unknown. */
   occurredAt: Date | null;
 }
 
 export function parseReferralPayload(body: Record<string, unknown>): ReferralInput {
+  const eventType = readReferralEventType(body);
   const referralId = readRef(body, 'referralId')!;
   const referrerPhone = readPhone(body, 'referrerPhone');
   const refereePhone = readOptionalPhone(body, 'refereePhone');
@@ -578,13 +600,18 @@ export function parseReferralPayload(body: Record<string, unknown>): ReferralInp
       'refereeAccountNumber is required when refereePhone is not sent: one of them identifies the referred customer.'
     );
   }
+  // Some accounts reach the referral app with no opening date; the activation
+  // date stands in for it then.
+  const openedAt = readDate(body, 'accountOpenedAt');
+  const activatedAt = readDate(body, 'accountActivatedAt');
   return {
+    eventType,
     referralId,
     referrerPhone,
     refereePhone,
     refereeAccountNumber,
     refereeAccountMasked: maskAccount(refereeAccountNumber),
-    occurredAt: readDate(body, 'accountOpenedAt'),
+    occurredAt: openedAt ?? activatedAt,
   };
 }
 

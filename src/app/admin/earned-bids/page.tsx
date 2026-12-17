@@ -657,10 +657,12 @@ const SAMPLE_REVERSAL = {
 };
 
 const SAMPLE_REFERRAL = {
+  eventType: 'ACCOUNT_OPENED',
   referralId: 'REF-000123',
   referrerPhone: '251911234567',
   refereeAccountNumber: '1000987654321',
   accountOpenedAt: '2026-12-17T10:05:00+03:00',
+  accountActivatedAt: null,
 };
 
 async function integrationPanel(config: EarnedConfig) {
@@ -674,7 +676,7 @@ async function integrationPanel(config: EarnedConfig) {
   const endpoints = [
     { partner: 'Core banking', path: '/api/integrations/deposits', what: 'A deposit from another bank arrived', sample: SAMPLE_DEPOSIT },
     { partner: 'Core banking', path: '/api/integrations/deposits/reversals', what: 'A reported deposit was reversed', sample: SAMPLE_REVERSAL },
-    { partner: 'Referral app', path: '/api/integrations/referrals', what: 'A referred person opened an account', sample: SAMPLE_REFERRAL },
+    { partner: 'Referral app', path: '/api/integrations/referrals', what: 'A referred person opened or activated an account', sample: SAMPLE_REFERRAL },
   ];
 
   const caps = config.caps;
