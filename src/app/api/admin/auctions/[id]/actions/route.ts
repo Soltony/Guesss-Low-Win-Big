@@ -9,6 +9,7 @@ import { isRestricted, participantCount } from '@/lib/eligibility';
 import { notify } from '@/lib/notifications';
 import { getSettings } from '@/lib/settings';
 import { toNum } from '@/lib/format';
+import { returnEarnedBidsForAuction } from '@/lib/earned-bids';
 
 export const dynamic = 'force-dynamic';
 
@@ -121,16 +122,24 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
         data: { status: 'CANCELLED', cancelledReason: reason },
       });
 
+      // Free bids played on a cancelled earned auction go back to the bidders
+      // (when the setting says so). Runs once per auction however often it is
+      // called, so a retried cancel cannot return them twice.
+      const returned =
+        auction.auctionType === 'EARNED'
+          ? await returnEarnedBidsForAuction(id, { id: user.id, name: user.fullName })
+          : undefined;
+
       await createAuditLog({
         actorId: user.id,
         actorName: user.fullName,
         action: 'AUCTION_CANCELLED',
         entity: 'Auction',
         entityId: id,
-        details: { code: auction.code, reason, bidCount: auction.bidCount },
+        details: { code: auction.code, reason, bidCount: auction.bidCount, earnedBidsReturned: returned },
       });
 
-      return NextResponse.json({ ok: true });
+      return NextResponse.json({ ok: true, earnedBidsReturned: returned });
     }
 
     case 'settle':

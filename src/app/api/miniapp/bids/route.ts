@@ -74,6 +74,8 @@ export async function GET(req: NextRequest) {
       feeNet: toNum(bid.feeNet),
       feeTaxRate: toNum(bid.feeTaxRate),
       carriedOver: bid.carriedOver,
+      // Paid for with one of the bidder's earned free bids rather than a fee.
+      earned: Boolean(bid.earnedGrantId),
       status: bid.status,
       sequence: bid.sequence,
       createdAt: bid.createdAt.toISOString(),

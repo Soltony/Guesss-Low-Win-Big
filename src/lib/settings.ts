@@ -34,6 +34,7 @@ export const SETTING_CATEGORIES = [
   'reauction',
   'payments',
   'tax',
+  'earned',
   'ads',
   'notifications',
   'security',
@@ -48,6 +49,7 @@ export const CATEGORY_LABELS: Record<SettingCategory, string> = {
   reauction: 'Re-Auction',
   payments: 'Payments',
   tax: 'Tax',
+  earned: 'Earned Bids',
   ads: 'Ads & Popups',
   notifications: 'Notifications',
   security: 'Security & Governance',
@@ -561,6 +563,125 @@ export const SETTING_DEFINITIONS: SettingDefinition[] = [
     default: '',
   },
 
+  // ---- Earned bids ----
+  // Free bids customers earn from deposits and referrals, spent on EARNED
+  // auctions. What each event is worth is set per rule under Earned Bids;
+  // these are the programme-wide switches and limits. See src/lib/earned-bids.ts.
+  {
+    key: 'earned.enabled',
+    label: 'Earn free bids',
+    description:
+      'Master switch. When off, deposits and referrals still arrive and are recorded, but earn nothing. Free bids customers already hold stay spendable on earned auctions.',
+    category: 'earned',
+    type: 'boolean',
+    default: true,
+    sensitive: true,
+  },
+  {
+    key: 'earned.depositsEnabled',
+    label: 'Reward deposits',
+    description:
+      'Deposits into a customer account from another bank earn free bids according to the deposit tiers.',
+    category: 'earned',
+    type: 'boolean',
+    default: true,
+  },
+  {
+    key: 'earned.referralsEnabled',
+    label: 'Reward referrals',
+    description:
+      'A customer whose referral opens an account earns free bids according to the referral rule.',
+    category: 'earned',
+    type: 'boolean',
+    default: true,
+  },
+  {
+    key: 'earned.validityDays',
+    label: 'Free bid validity (days)',
+    description:
+      'How long earned free bids stay usable. 0 means they never expire. Each batch keeps the expiry it was granted with, so changing this only affects bids earned afterwards. The batch closest to expiring is always spent first.',
+    category: 'earned',
+    type: 'number',
+    default: 0,
+    min: 0,
+    max: 3650,
+    step: 1,
+    sensitive: true,
+  },
+  {
+    key: 'earned.maxDepositRewardsPerDay',
+    label: 'Rewarded deposits per customer per 24 hours',
+    description:
+      'How many deposits can earn free bids for one customer in any 24 hours — stops the same money being moved out and back in for bids. 0 means no limit.',
+    category: 'earned',
+    type: 'number',
+    default: 0,
+    min: 0,
+    max: 1000,
+    step: 1,
+    sensitive: true,
+  },
+  {
+    key: 'earned.maxBidsPerMonth',
+    label: 'Free bids per customer per 30 days',
+    description:
+      'Most free bids one customer can earn from deposits and referrals together in any 30 days. A reward that would cross the limit is cut down to fit. Manual grants do not count. 0 means no limit.',
+    category: 'earned',
+    type: 'number',
+    default: 0,
+    min: 0,
+    max: 100000,
+    step: 1,
+    sensitive: true,
+  },
+  {
+    key: 'earned.maxReferralRewardsPerMonth',
+    label: 'Rewarded referrals per customer per 30 days',
+    description:
+      'How many referrals can earn free bids for one customer in any 30 days. 0 means no limit.',
+    category: 'earned',
+    type: 'number',
+    default: 0,
+    min: 0,
+    max: 1000,
+    step: 1,
+    sensitive: true,
+  },
+  {
+    key: 'earned.excludedSourceBanks',
+    label: 'Source banks that do not count',
+    description:
+      'Comma-separated bank codes whose deposits never earn free bids, as core banking sends them in "sourceBank" — normally your own bank, so only transfers from other banks are rewarded. Leave empty to trust core banking to send only qualifying deposits.',
+    category: 'earned',
+    type: 'string',
+    default: '',
+  },
+  {
+    key: 'earned.returnBidsOnCancel',
+    label: 'Return free bids when an earned auction is cancelled',
+    description:
+      'Give the free bids played on a cancelled earned auction back to the bidders, as fresh bids with the usual validity.',
+    category: 'earned',
+    type: 'boolean',
+    default: true,
+  },
+  {
+    key: 'earned.bankName',
+    label: 'Bank name in customer copy',
+    description: 'Used in the mini-app and SMS: "Deposit into your NIB account from another bank".',
+    category: 'earned',
+    type: 'string',
+    default: 'NIB',
+  },
+  {
+    key: 'earned.referralAppName',
+    label: 'Referral app name in customer copy',
+    description: 'Used in the mini-app: "Refer a friend to NIBtera Super App".',
+    category: 'earned',
+    type: 'string',
+    default: 'NIBtera Super App',
+  },
+
   // ---- Ads & popups ----
   {
     key: 'ads.enabled',
@@ -647,6 +768,15 @@ export const SETTING_DEFINITIONS: SettingDefinition[] = [
     type: 'boolean',
     default: true,
   },
+  {
+    key: 'notifications.onEarnedBids',
+    label: 'Notify when free bids are earned',
+    description:
+      'Text the customer when a deposit or a referral earns them free bids, with their new balance — the message that brings them into GuessLow to play.',
+    category: 'notifications',
+    type: 'boolean',
+    default: true,
+  },
 
   // ---- Security & governance ----
   {
@@ -718,6 +848,16 @@ export const SETTING_DEFINITIONS: SettingDefinition[] = [
     key: 'security.requireApprovalForSettlement',
     label: 'Maker-checker on manual settlement',
     description: 'Manually settling or re-settling an auction requires a second approver.',
+    category: 'security',
+    type: 'boolean',
+    default: true,
+    sensitive: true,
+  },
+  {
+    key: 'security.requireApprovalForEarnedBids',
+    label: 'Maker-checker on earned bids',
+    description:
+      'Creating, editing or removing an earning rule, and adding free bids to or taking them from a customer, require a second approver.',
     category: 'security',
     type: 'boolean',
     default: true,

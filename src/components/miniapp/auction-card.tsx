@@ -2,7 +2,7 @@
 
 import Link from 'next/link';
 import { useState } from 'react';
-import { ArrowRight, Crown, Eye, Flame, Lock, Package, ScrollText, Users } from 'lucide-react';
+import { ArrowRight, Crown, Eye, Flame, Gift, Lock, Package, ScrollText, Users } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { compactNumber } from '@/lib/format';
 import { Countdown } from './countdown';
@@ -104,6 +104,12 @@ export function AuctionCard({
                   Invite only
                 </span>
               )}
+              {auction.auctionType === 'EARNED' && (
+                <span className="inline-flex items-center gap-1 rounded-full bg-primary px-2.5 py-1 text-[11px] font-bold uppercase tracking-wide text-primary-foreground shadow-sm">
+                  <Gift className="h-3 w-3" />
+                  {t('earned.badge')}
+                </span>
+              )}
             </div>
             <div className="flex items-center gap-1.5">
               {auction.viewCount !== null && (
@@ -189,14 +195,27 @@ export function AuctionCard({
                 <span className="ml-1 text-sm font-semibold text-muted-foreground">{currency}</span>
               </p>
             </div>
-            <div className="text-right">
-              <p className="text-[11px] font-medium uppercase tracking-wide text-muted-foreground">
-                {t('auction.bidFee')}
-              </p>
-              <p className="text-sm font-bold tabular-nums">
-                {auction.bidFee.toFixed(2)} {currency}
-              </p>
-            </div>
+            {auction.auctionType === 'EARNED' ? (
+              /* No fee to quote: an earned auction is played with free bids. */
+              <div className="text-right">
+                <p className="text-[11px] font-medium uppercase tracking-wide text-muted-foreground">
+                  {t('auction.bidFee')}
+                </p>
+                <p className="flex items-center justify-end gap-1 text-sm font-bold text-primary">
+                  <Gift className="h-3.5 w-3.5" />
+                  {t('earned.perBid')}
+                </p>
+              </div>
+            ) : (
+              <div className="text-right">
+                <p className="text-[11px] font-medium uppercase tracking-wide text-muted-foreground">
+                  {t('auction.bidFee')}
+                </p>
+                <p className="text-sm font-bold tabular-nums">
+                  {auction.bidFee.toFixed(2)} {currency}
+                </p>
+              </div>
+            )}
           </div>
         )}
 

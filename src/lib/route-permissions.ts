@@ -47,6 +47,20 @@ export const ADMIN_ROUTES: AdminRoute[] = [
   },
   { path: '/admin/bidders', label: 'Bidders' },
   {
+    // Free bids customers earn from deposits and referrals, spent on EARNED
+    // auctions. Tabs are permissioned apart because they are different jobs:
+    // setting what a deposit is worth is a business decision, adjusting one
+    // customer's balance is support, and reversing a partner's event is finance.
+    path: '/admin/earned-bids',
+    label: 'Earned Bids',
+    subModules: [
+      { tab: 'rules', label: 'Earning rules' },
+      { tab: 'events', label: 'Partner events' },
+      { tab: 'wallets', label: 'Customer wallets' },
+      { tab: 'integration', label: 'Integration' },
+    ],
+  },
+  {
     path: '/admin/notifications',
     label: 'Notifications',
     subModules: [
@@ -145,6 +159,8 @@ export const API_MODULE_MAP: Record<string, string> = {
   // re-granted.
   '/api/admin/participant-lists': 'content',
   '/api/admin/bidders': 'bidders',
+  // The handlers check the tab (`earned-bids.rules`, …) for each action.
+  '/api/admin/earned-bids': 'earned-bids',
   '/api/admin/notifications': 'notifications',
   '/api/admin/approvals': 'approvals',
   '/api/admin/reports': 'reports',
@@ -210,5 +226,5 @@ export function moduleKeyForApiPath(path: string): string | undefined {
  * route `/` is gated separately in the proxy — it is the site's front door, so
  * without a bidder cookie it goes to the admin login rather than the mini-app.
  */
-export const PROTECTED_MINIAPP_ROUTES = ['/my-bids', '/wins', '/profile'];
+export const PROTECTED_MINIAPP_ROUTES = ['/my-bids', '/wins', '/profile', '/free-bids'];
 export const MINIAPP_PUBLIC_ROUTES = ['/connect', '/', '/how-it-works', '/auctions'];

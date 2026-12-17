@@ -63,6 +63,12 @@ export const RATE_LIMITS = {
   /** Maintenance tick — one scheduler, so anything more is someone probing. */
   cronTick: { limit: 30, windowMs: 60_000 },
   /**
+   * Deposit and referral notifications from a partner. Generous — a bank sends
+   * one per qualifying transfer, in bursts — and keyed per partner, so one
+   * partner's burst never throttles the other.
+   */
+  partnerWebhook: { limit: 1200, windowMs: 60_000 },
+  /**
    * Test emails. Each is a real sign-in to the mail server, and Gmail locks an
    * account that fails too many of those in a row.
    */

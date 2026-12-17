@@ -15,6 +15,7 @@ import {
   UserCog,
   Settings,
   BookUser,
+  Gift,
   type LucideIcon,
 } from 'lucide-react';
 import { ADMIN_ROUTES, moduleKeyFor, type SubModule } from './route-permissions';
@@ -50,6 +51,7 @@ const DECORATION: Record<string, { icon: LucideIcon; group: MenuGroup }> = {
   '/admin/categories': { icon: LayoutGrid, group: 'Catalog' },
   '/admin/content': { icon: Images, group: 'Catalog' },
   '/admin/bidders': { icon: Users, group: 'Customers' },
+  '/admin/earned-bids': { icon: Gift, group: 'Customers' },
   '/admin/notifications': { icon: BellRing, group: 'Customers' },
   '/admin/approvals': { icon: CheckSquare, group: 'Governance' },
   '/admin/reports': { icon: BarChart3, group: 'Governance' },

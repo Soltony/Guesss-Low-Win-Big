@@ -15,6 +15,13 @@ import { BidAmountCipherError, decryptBidAmount, encryptBidAmount } from './bid-
 import { AppLockError, acquireAppLock, bidderAuctionLock, type TxClient } from './db-lock';
 import { applyTax, taxConfigFrom } from './tax';
 import { checkBidAmount } from './bid-amount';
+import {
+  claimEarnedBid,
+  earnedBalance,
+  earnedConfigFrom,
+  reclaimEarnedBid,
+  releaseEarnedBid,
+} from './earned-bids';
 
 export class BidRejected extends Error {
   status: number;
@@ -88,6 +95,10 @@ export interface PlaceBidResult {
   carriedOver: boolean;
   /** Prepaid bids left after this one. */
   carriedBidsRemaining: number;
+  /** Paid for with one of the bidder's earned free bids (EARNED auctions only). */
+  earned: boolean;
+  /** Earned free bids the bidder holds after this one. Only set on EARNED auctions. */
+  earnedBidsRemaining?: number;
   /**
    * This request had already been recorded — the bid returned is the one the
    * earlier attempt placed, not a new one. The client uses it to skip straight
@@ -266,7 +277,13 @@ export async function placeBid(input: PlaceBidInput): Promise<PlaceBidResult> {
   // different bidders — which is what a closing burst actually is — never wait
   // on one another at all.
   const scope = { auctionId: auction.id, bidderId: bidder.id };
-  const feesEnabled = Boolean(settings['payments.enabled']) && !input.isTest;
+  // An EARNED auction never charges a fee: each bid spends one of the bidder's
+  // earned free bids instead. That holds in pilot mode and for test sessions
+  // too — a free bid is not money, so spending one harms nobody, and it is the
+  // only thing that stops an earned auction from being bid on without limit.
+  const earnedAuction = auction.auctionType === 'EARNED';
+  const feesEnabled = !earnedAuction && Boolean(settings['payments.enabled']) && !input.isTest;
+  const earnedCopy = earnedAuction ? earnedConfigFrom(settings).copy : null;
   const cooldown = Number(settings['bidding.cooldownSeconds']) || 0;
   // Read once, here, rather than inside the transaction: every bid in a burst
   // must be split at the same rate the bidder was quoted, and a settings cache
@@ -306,6 +323,7 @@ export async function placeBid(input: PlaceBidInput): Promise<PlaceBidResult> {
             status: true,
             sequence: true,
             carriedOver: true,
+            earnedGrantId: true,
           },
         });
         if (previous) return { replayed: true as const, previous };
@@ -385,7 +403,27 @@ export async function placeBid(input: PlaceBidInput): Promise<PlaceBidResult> {
       // survive to commit, the credit is handed back by the same rollback that
       // discards it, with no compensating write to get wrong.
       const sequence = myBids.length + 1;
-      const carriedOver = feesEnabled ? await claimBidCredit(bidder.id, auction.id, tx) : false;
+      // On an EARNED auction a bid carried in from an earlier round is spent
+      // first — it belongs to this chain and is lost when it ends, where an
+      // earned free bid can be played anywhere.
+      const carriedOver =
+        feesEnabled || earnedAuction ? await claimBidCredit(bidder.id, auction.id, tx) : false;
+
+      // The free bid is spent on this transaction, exactly as the carried
+      // credit above is: if the bid does not survive to commit, the rollback
+      // hands it back with no compensating write to get wrong.
+      let earnedGrantId: string | null = null;
+      if (earnedAuction && !carriedOver) {
+        earnedGrantId = await claimEarnedBid(bidder.phoneNumber, tx);
+        if (!earnedGrantId) {
+          throw new BidRejected(
+            `You have no free bids left. Earn more by depositing money into your ${earnedCopy!.bankName} account from another bank, or by referring a friend to ${earnedCopy!.referralAppName}.`,
+            'NO_EARNED_BIDS',
+            409
+          );
+        }
+      }
+
       const feeAmount = feesEnabled && !carriedOver ? toNum(auction.bidFee) : 0;
       // Inclusive, so this does not change `feeAmount` — it only records how
       // much of it is the revenue authority's. A zero fee splits to zero tax,
@@ -406,6 +444,7 @@ export async function placeBid(input: PlaceBidInput): Promise<PlaceBidResult> {
           channel: input.isTest ? 'TEST' : 'MINIAPP',
           sequence,
           carriedOver,
+          earnedGrantId,
           requestId: input.requestId ?? undefined,
           ipAddress: input.ipAddress ?? undefined,
           userAgent: input.userAgent?.slice(0, 1000) ?? undefined,
@@ -425,9 +464,12 @@ export async function placeBid(input: PlaceBidInput): Promise<PlaceBidResult> {
         throw new BidRejected('This auction has already closed.', 'AUCTION_NOT_LIVE', 409);
       }
 
-      return { replayed: false as const, bid, sequence, feeAmount, carriedOver, tax };
+      return { replayed: false as const, bid, sequence, feeAmount, carriedOver, earnedGrantId, tax };
     })
     .catch(asBidRejection);
+
+  const earnedBidsRemaining = async () =>
+    earnedAuction ? (await earnedBalance(bidder.phoneNumber)).available : undefined;
 
   // A replay returns the bid the first attempt placed and stops here: no audit
   // row for work that was already recorded, no second confirmation, and above
@@ -453,11 +495,13 @@ export async function placeBid(input: PlaceBidInput): Promise<PlaceBidResult> {
       carriedBidsRemaining: previous.carriedOver
         ? await remainingCredits(bidder.id, auction.id)
         : 0,
+      earned: Boolean(previous.earnedGrantId),
+      earnedBidsRemaining: await earnedBidsRemaining(),
       replayed: true,
     };
   }
 
-  const { bid, sequence, feeAmount, carriedOver, tax } = recorded;
+  const { bid, sequence, feeAmount, carriedOver, earnedGrantId, tax } = recorded;
   const carriedBidsRemaining = carriedOver ? await remainingCredits(bidder.id, auction.id) : 0;
 
   await createAuditLog({
@@ -481,6 +525,8 @@ export async function placeBid(input: PlaceBidInput): Promise<PlaceBidResult> {
       feeTaxRate: tax.rate,
       sequence,
       carriedOver,
+      auctionType: auction.auctionType,
+      earnedGrantId,
       reauctionRound: auction.reauctionRound,
     },
     ipAddress: input.ipAddress,
@@ -489,11 +535,18 @@ export async function placeBid(input: PlaceBidInput): Promise<PlaceBidResult> {
 
   const remainingBids = auction.maxBidsPerUser - sequence;
 
-  // Nothing to charge: pilot mode, a test session, or a bid already paid for in
-  // an earlier round. Confirm immediately, no gateway round-trip.
+  // Nothing to charge: pilot mode, a test session, an earned free bid, or a bid
+  // already paid for in an earlier round. Confirm immediately, no gateway
+  // round-trip.
   if (!feesEnabled || feeAmount <= 0) {
     await confirmBid(bid.id, {
-      source: carriedOver ? 'CARRIED_OVER' : input.isTest ? 'TEST_SESSION' : 'NO_FEE',
+      source: carriedOver
+        ? 'CARRIED_OVER'
+        : earnedGrantId
+          ? 'EARNED_BID'
+          : input.isTest
+            ? 'TEST_SESSION'
+            : 'NO_FEE',
     });
     return {
       bidId: bid.id,
@@ -507,6 +560,8 @@ export async function placeBid(input: PlaceBidInput): Promise<PlaceBidResult> {
       remainingBids,
       carriedOver,
       carriedBidsRemaining,
+      earned: Boolean(earnedGrantId),
+      earnedBidsRemaining: await earnedBidsRemaining(),
     };
   }
 
@@ -537,6 +592,7 @@ export async function placeBid(input: PlaceBidInput): Promise<PlaceBidResult> {
       remainingBids,
       carriedOver,
       carriedBidsRemaining,
+      earned: false,
     };
   } catch (error) {
     // The payment never started, so the bid must not linger as pending.
@@ -663,6 +719,21 @@ export async function confirmBid(
       }
       const reviving = decision.reviving;
 
+      // A revived bid paid for with an earned free bid has to take that free
+      // bid back from the same batch — the void returned it. If the batch has
+      // nothing left (spent, expired or revoked since), the bid was never paid
+      // for and must not count.
+      if (reviving && bid.earnedGrantId) {
+        const reclaimed = await reclaimEarnedBid(bid.earnedGrantId, tx);
+        if (!reclaimed) {
+          return {
+            applied: false,
+            reason:
+              'The free bid that paid for this bid has since been spent, expired or revoked, so the bid cannot be counted again.',
+          };
+        }
+      }
+
       // A revived bid that was funded by a prepaid round has to take its credit
       // back — the void handed it out again when the bid stopped counting.
       if (reviving && bid.carriedOver) await claimBidCredit(bid.bidderId, bid.auctionId, tx);
@@ -765,13 +836,26 @@ export async function failBid(bidId: string, reason: string) {
   const bid = await prisma.bid.findUnique({ where: { id: bidId } });
   if (!bid || bid.status === 'ACTIVE') return;
 
-  await prisma.bid.update({
-    where: { id: bidId },
-    data: { status: 'FAILED', voidedAt: new Date(), voidReason: reason.slice(0, 400) },
-  });
+  const failure = { status: 'FAILED', voidedAt: new Date(), voidReason: reason.slice(0, 400) };
 
-  // A bid that never counted must not consume the prepaid bid that funded it.
-  if (bid.carriedOver) await releaseBidCredit(bid.bidderId, bid.auctionId);
+  // A bid that never counted must not consume the prepaid or earned bid that
+  // funded it — but only the move out of PENDING_PAYMENT hands that back. A bid
+  // the timeout sweep already voided has had it returned once, and a failure
+  // callback arriving after the sweep must not return it a second time. The
+  // conditional update decides which case this is, atomically with the release.
+  const released = await prisma.$transaction(async (tx) => {
+    const moved = await tx.bid.updateMany({
+      where: { id: bidId, status: 'PENDING_PAYMENT' },
+      data: failure,
+    });
+    if (moved.count === 0) {
+      await tx.bid.updateMany({ where: { id: bidId, status: { not: 'ACTIVE' } }, data: failure });
+      return false;
+    }
+    if (bid.carriedOver) await releaseBidCredit(bid.bidderId, bid.auctionId, tx);
+    if (bid.earnedGrantId) await releaseEarnedBid(bid.earnedGrantId, tx);
+    return bid.carriedOver || Boolean(bid.earnedGrantId);
+  });
 
   await createAuditLog({
     actorId: 'SYSTEM',
@@ -779,6 +863,11 @@ export async function failBid(bidId: string, reason: string) {
     action: 'BID_FAILED',
     entity: 'Bid',
     entityId: bidId,
-    details: { reason, carriedOver: bid.carriedOver },
+    details: {
+      reason,
+      carriedOver: bid.carriedOver,
+      earnedGrantId: bid.earnedGrantId,
+      fundingReleased: released,
+    },
   });
 }

@@ -71,6 +71,12 @@ function entityHref(change: ChangeRow) {
       return '/admin/content';
     case 'SystemSetting':
       return '/admin/settings';
+    case 'EarningRule':
+      return '/admin/earned-bids?tab=rules';
+    case 'EarnedBidWallet':
+      return `/admin/earned-bids?tab=wallets&phone=${encodeURIComponent(change.entityId)}`;
+    case 'EarningEvent':
+      return '/admin/earned-bids?tab=events';
     default:
       return null;
   }

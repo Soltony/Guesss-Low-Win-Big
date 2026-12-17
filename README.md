@@ -18,6 +18,7 @@ The rule the whole system serves: **the winner is the participant holding the lo
 - [How bidding and payment work](#how-bidding-and-payment-work)
 - [Settlement](#settlement)
 - [Re-auctions and carried-forward bids](#re-auctions-and-carried-forward-bids)
+- [Earned auctions and free bids](#earned-auctions-and-free-bids)
 - [The scheduled tick](#the-scheduled-tick)
 - [Admin console](#admin-console)
 - [Image uploads](#image-uploads)
@@ -125,6 +126,9 @@ See `.env.example` for the annotated list. The ones that matter:
 | `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASSWORD`, `EMAIL_FROM`, … | Starting values for **Users → Email**, which overrides them once saved. Admin accounts are activated and reset through emailed links, so nobody new can sign in until this works |
 | `CRON_SECRET` | Shared secret for `/api/cron/tick` |
 | `ALLOW_TEST_LOGIN` | `true` adds the authorization bypass to `/connect` — see below. Never set in production |
+| `CORE_BANKING_API_KEY`, `REFERRAL_APP_API_KEY` | Enable the partner endpoints that award free bids — see [Earned auctions](#earned-auctions-and-free-bids). Unset ⇒ the endpoint answers 503 |
+| `CORE_BANKING_SIGNING_SECRET`, `REFERRAL_APP_SIGNING_SECRET` | Once set, that partner must HMAC-sign every request |
+| `CORE_BANKING_ALLOWED_IPS`, `REFERRAL_APP_ALLOWED_IPS` | Optional caller allowlists (IPs or IPv4 CIDR) |
 
 ---
 
@@ -409,6 +413,72 @@ the carried bids per bidder with how many are still unspent.
 
 ---
 
+## Earned auctions and free bids
+
+Every auction has a type. **PAID** auctions charge the bid service fee as
+described above. **EARNED** auctions charge nothing: each bid spends one
+*free bid* the customer earned outside GuessLow. The type is chosen when the
+auction is created, can be changed only until the first bid, and is inherited
+by every re-auction round.
+
+Free bids are earned two ways, each reported by a partner system over a
+server-to-server API (`/api/integrations/*`, contract in
+[docs/EARNED-BIDS-INTEGRATION.md](docs/EARNED-BIDS-INTEGRATION.md)):
+
+| Partner | Event | Endpoint |
+| --- | --- | --- |
+| Core banking | Money arrives in a customer's account from another bank | `POST /api/integrations/deposits` |
+| Core banking | That deposit is reversed | `POST /api/integrations/deposits/reversals` |
+| Referral app | Someone the customer referred opens an account (the referrer earns) | `POST /api/integrations/referrals` |
+
+Each partner authenticates with its own API key, optionally an HMAC request
+signature and an IP allowlist (`src/lib/integration-auth.ts`). Every event is
+recorded exactly once — deposits on the partner's `transactionRef`, referrals
+on the partner's `referralId` and the person referred (the new account's
+number, or their phone) — so a partner retry can never grant twice.
+
+**Everything about what an event earns is configurable**, with no deploy:
+
+- **Earning rules** (*Earned Bids → Earning rules*): deposit tiers
+  (minimum, optional maximum, free bids awarded) and the referral reward, each
+  with an optional campaign window. The most generous live tier wins. The
+  seed starts with *deposit of 5,000 or more → 2 free bids* and *referral →
+  3 free bids*. Minimums are inclusive: use 5000.01 for "more than 5,000". A
+  simulator on the same page shows what any deposit or referral would earn.
+- **Settings → Earned Bids**: master switch and per-source switches,
+  validity in days (0 = free bids never expire), per-customer caps (rewarded
+  deposits per 24 h, free bids per 30 days, rewarded referrals per 30 days;
+  0 = no limit), sending banks that do not count, whether cancelling an earned
+  auction returns the free bids played, and the bank and app names used in
+  customer copy.
+
+Changes to rules, manual wallet adjustments and deposit reversals go through
+maker-checker while `security.requireApprovalForEarnedBids` is on (the default).
+
+How free bids behave:
+
+- The wallet is keyed by phone number, so bids earned before a customer
+  first opens GuessLow are waiting for them.
+- Spending is a single conditional `UPDATE … WHERE remaining > 0` inside the
+  bid's own transaction, soonest-expiring batch first. Two simultaneous bids
+  cannot spend the same free bid, and a bid that fails to record gives its free
+  bid back.
+- On an earned re-auction, bids carried over from the previous round are spent
+  before the wallet, exactly as prepaid bids are on paid auctions.
+- A reversed deposit takes back the free bids it earned that are still
+  unplayed. Bids already played stand, and the reply reports how many.
+- Switching earning off stops new awards; free bids already held stay
+  playable.
+
+In the mini-app the balance shows in the top bar and on the profile.
+Auction cards and pages mark earned auctions, and `/free-bids` lists the
+balance, expiry, how to earn more, the history of every batch and the earned
+auctions open now. Operators have **Earned Bids** in the console: rules,
+partner events (with reversal), customer wallets (with manual adjustments) and
+the integration status.
+
+---
+
 ## The scheduled tick
 
 One pass — `runMaintenance()` in `src/lib/maintenance.ts` — advances
@@ -517,6 +587,11 @@ Seeded roles: **Super Admin** (bypasses all checks), **Auction Manager**,
 `approve` is the second-pair-of-eyes right: settling auctions, deciding pending
 changes, and manually confirming payments.
 
+**Earned Bids** (`earned-bids`, with tabs `rules`, `events`, `wallets`,
+`integration`) is seeded as: Auction Manager read/create/update, Approver
+read/approve, Finance read plus update on *Partner events* (deposit
+reversals), Support and Auditor read.
+
 ---
 
 ## Configuration
@@ -561,6 +636,10 @@ src/
     auction-engine.ts    # ranking, settlement, lifecycle, reveal policy
     reauction-rules.ts   # pure re-auction rules (no DB — shared with the mini-app)
     reauction.ts         # re-auction rounds, carried-forward bid credits, lineage
+    earned-rules.ts      # pure earning rules, caps, expiry, spend order (no DB)
+    earned-bids.ts       # earned free bids: partner events, wallet, spend/return
+    integration-auth.ts  # partner API keys, HMAC signatures, IP allowlists
+    integration-route.ts # the shared handler behind /api/integrations/*
     bidding.ts           # bid validation, caps, placement, confirmation
     bid-crypto.ts        # AES-256-GCM envelope for bid amounts (the only opener)
     bid-visibility.ts    # who may see a bid amount, and the masking boundary

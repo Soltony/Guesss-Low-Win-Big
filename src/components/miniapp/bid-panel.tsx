@@ -1,6 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useId, useRef, useState, type ChangeEvent } from 'react';
+import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import * as Collapsible from '@radix-ui/react-collapsible';
 import * as Dialog from '@radix-ui/react-dialog';
@@ -10,6 +11,7 @@ import {
   ChevronDown,
   Coins,
   Gavel,
+  Gift,
   Info,
   Loader2,
   Minus,
@@ -24,6 +26,7 @@ import {
 import { cn } from '@/lib/utils';
 import { useToast } from '@/hooks/use-toast';
 import { useLanguage } from './language-provider';
+import { useEarnedWallet } from './earned-wallet';
 import {
   abortPendingPayment,
   nextPaint,
@@ -116,6 +119,7 @@ export function BidPanel({
   const { t, lang } = useLanguage();
   const { toast } = useToast();
   const router = useRouter();
+  const { wallet, setAvailable: setFreeBids, refresh: refreshWallet } = useEarnedWallet();
 
   const [amount, setAmount] = useState('');
   // The terms step sits between the submit button and the bid: nothing is sent
@@ -202,6 +206,16 @@ export function BidPanel({
   const disabled = !isLive || busy || blocked || auctionFull;
   /** The next bid is already paid for, so no wallet approval is coming. */
   const nextIsFree = creditsLeft > 0;
+  /**
+   * An earned auction charges no fee: each bid spends one of the free bids the
+   * bidder earned by depositing or referring. A bid carried over from an
+   * earlier round is spent before any of them, exactly as the server does.
+   */
+  const earned = auction.auctionType === 'EARNED';
+  const freeBids = wallet?.available ?? 0;
+  /** Nothing to pay for the next bid with. The server refuses it the same way. */
+  const outOfFreeBids = earned && connected && wallet !== null && !nextIsFree && freeBids === 0;
+  const howToEarn = wallet?.howTo[lang] ?? [];
   // The tax line is only shown against a fee that is actually being charged:
   // breaking down a fee of zero would read as though something were owed.
   const tax = nextIsFree ? null : auction.tax;
@@ -240,6 +254,15 @@ export function BidPanel({
   useEffect(() => {
     onBusyChange?.(busy);
   }, [busy, onBusyChange]);
+
+  // The balance came with the page, and a deposit can land while it is open.
+  // Before telling someone they have nothing to bid with, ask once more.
+  const walletRechecked = useRef(false);
+  useEffect(() => {
+    if (walletRechecked.current || !outOfFreeBids) return;
+    walletRechecked.current = true;
+    void refreshWallet();
+  }, [outOfFreeBids, refreshWallet]);
 
   // A result that arrives while the sheet is scrolled past it would still go
   // unread, so every outcome pulls itself into view.
@@ -346,6 +369,8 @@ export function BidPanel({
       return;
     }
 
+    if (outOfFreeBids) return;
+
     // The range and the increment are the server's rules, checked here against
     // the same module so the bidder hears about a bad amount now rather than
     // after accepting terms — and hears it in the same words either way.
@@ -387,6 +412,15 @@ export function BidPanel({
       const data = await response.json();
 
       if (!response.ok) {
+        if (data?.code === 'NO_EARNED_BIDS') {
+          // The wallet was emptier than this page knew. Saying so in place —
+          // with how to earn more — beats repeating the server's sentence.
+          setFreeBids(0);
+          setPhase('idle');
+          setMessage(null);
+          attempt.current = null;
+          return;
+        }
         setPhase('failed');
         setMessage(data?.error || 'Your bid could not be placed.');
         return;
@@ -395,13 +429,25 @@ export function BidPanel({
       if (typeof data.carriedBidsRemaining === 'number') {
         setCreditsLeft(data.carriedBidsRemaining);
       }
+      if (typeof data.earnedBidsRemaining === 'number') {
+        setFreeBids(data.earnedBidsRemaining);
+      }
 
       if (data.status === 'ACTIVE') {
         setPhase('confirmed');
         setMessage(
           data.carriedOver
-            ? 'Covered by a bid you already paid for in the previous round — no new fee was charged.'
-            : null
+            ? earned
+              ? t('earned.carriedUsed')
+              : 'Covered by a bid you already paid for in the previous round — no new fee was charged.'
+            : data.earned
+              ? t('earned.used', {
+                  count:
+                    typeof data.earnedBidsRemaining === 'number'
+                      ? data.earnedBidsRemaining
+                      : Math.max(0, freeBids - 1),
+                })
+              : null
         );
         setRegisteredAmount(typeof data.amount === 'number' ? data.amount : value);
         setAmount('');
@@ -485,8 +531,21 @@ export function BidPanel({
         <div className="flex items-center gap-1.5">
           {nextIsFree && (
             <span className="gl-pill border-success/40 bg-success/10 text-success">
-              {creditsLeft} free
+              {earned ? t('earned.carriedPill', { count: creditsLeft }) : `${creditsLeft} free`}
             </span>
+          )}
+          {earned && wallet && (
+            <Link
+              href="/free-bids"
+              className={cn(
+                'gl-pill gap-1 tabular-nums',
+                freeBids > 0 ? 'border-primary/40 bg-primary/10 text-primary' : 'text-muted-foreground'
+              )}
+              aria-label={freeBids === 1 ? t('earned.balanceOne') : t('earned.balance', { count: freeBids })}
+            >
+              <Gift className="h-3 w-3" />
+              {freeBids}
+            </Link>
           )}
           <span className="gl-pill">
             {remaining} {t('auction.bidsLeft')}
@@ -563,6 +622,33 @@ export function BidPanel({
             <div className={cn(noteClass, 'border-destructive/40 bg-destructive/10')}>
               <XCircle className="mt-0.5 h-5 w-5 shrink-0 text-destructive" />
               <span className="font-medium">{message}</span>
+            </div>
+          )}
+
+          {outOfFreeBids && isLive && !blocked && !busy && (
+            <div className={cn(noteClass, 'border-primary/30 bg-primary/[0.06]')}>
+              <Gift className="mt-0.5 h-5 w-5 shrink-0 text-primary" />
+              <span className="min-w-0">
+                <span className="block font-bold">{t('earned.noneShort')}</span>
+                {howToEarn.length === 0 ? (
+                  <span className="mt-0.5 block text-muted-foreground">{t('earned.programOff')}</span>
+                ) : compact ? null : (
+                  <>
+                    <span className="mt-0.5 block text-muted-foreground">{t('earned.none')}</span>
+                    <ul className="mt-1.5 list-disc space-y-0.5 pl-4 text-muted-foreground">
+                      {howToEarn.map((line) => (
+                        <li key={line}>{line}</li>
+                      ))}
+                    </ul>
+                  </>
+                )}
+                <Link
+                  href="/free-bids"
+                  className="mt-1.5 inline-block font-semibold text-primary underline-offset-2 hover:underline"
+                >
+                  {howToEarn.length > 0 && compact ? t('earned.howToEarn') : t('earned.seeWallet')} →
+                </Link>
+              </span>
             </div>
           )}
         </div>
@@ -642,11 +728,11 @@ export function BidPanel({
         <button
           type="button"
           onClick={requestSubmit}
-          disabled={disabled || remaining === 0}
+          disabled={disabled || remaining === 0 || outOfFreeBids}
           className={cn(
             'gl-gold flex w-full items-center justify-center gap-2 rounded-xl px-4 font-bold',
             compact ? 'mt-2.5 py-3 text-sm' : 'mt-3 py-4 text-base',
-            (disabled || remaining === 0) && 'cursor-not-allowed opacity-50'
+            (disabled || remaining === 0 || outOfFreeBids) && 'cursor-not-allowed opacity-50'
           )}
         >
           {busy ? (
@@ -662,8 +748,15 @@ export function BidPanel({
             'Auction bid limit reached'
           ) : remaining === 0 ? (
             'Bid limit reached'
+          ) : outOfFreeBids ? (
+            t('earned.noneShort')
           ) : nextIsFree ? (
-            'Place bid — already paid'
+            earned ? t('earned.placeCarried') : 'Place bid — already paid'
+          ) : earned ? (
+            <>
+              <Gift className="h-4 w-4" />
+              {t('earned.placeBid')}
+            </>
           ) : (
             t('auction.submitBid')
           )}
@@ -671,7 +764,26 @@ export function BidPanel({
 
         {/* Inline has no room for the full notice plus a terms footer, so the
             fee disclosure and the terms line collapse into one row. */}
-        {nextIsFree ? (
+        {earned ? (
+          /* No fee to disclose: the only cost is a free bid, and the wallet
+             figure in the header is the whole of what can be spent. */
+          <p
+            className={cn(
+              'flex items-center justify-center gap-1 text-center leading-tight text-muted-foreground',
+              compact ? 'mt-2 text-[10px]' : 'mt-2.5 text-xs'
+            )}
+          >
+            {compact && <ShieldCheck className="h-3 w-3 shrink-0" />}
+            <span>
+              {nextIsFree
+                ? t('earned.carriedNotice', { count: creditsLeft })
+                : connected && wallet && !outOfFreeBids
+                  ? t('earned.notice', { count: freeBids })
+                  : t('earned.perBid')}
+              {compact && ` · ${t('auction.terms')}`}
+            </span>
+          </p>
+        ) : nextIsFree ? (
           <p
             className={cn(
               'text-center leading-tight text-muted-foreground',
@@ -764,59 +876,81 @@ export function BidPanel({
                   </dd>
                 </div>
 
-                <div className="flex items-start justify-between gap-3 px-3 py-2.5">
-                  <dt className={cn(summaryLabel, 'mt-0.5')}>
-                    <BadgeDollarSign className="h-4 w-4 shrink-0" />
-                    {t('auction.bidFee')}:
-                  </dt>
-                  <dd className="flex flex-wrap items-center justify-end gap-x-2 gap-y-1">
-                    <span
-                      className={cn(
-                        'text-lg font-extrabold leading-none tabular-nums',
-                        nextIsFree ? 'text-success' : 'text-destructive'
-                      )}
-                    >
-                      {(nextIsFree ? 0 : auction.bidFee).toFixed(2)}
-                      <span className="ml-1 text-xs font-semibold">{currency}</span>
-                    </span>
-                    <span
-                      className={cn(
-                        'rounded-full border px-2 py-0.5 text-[10px] font-bold leading-tight',
-                        nextIsFree
-                          ? 'border-success/40 bg-success/10 text-success'
-                          : 'border-destructive/40 bg-destructive/10 text-destructive'
-                      )}
-                    >
-                      {nextIsFree ? t('terms.feeCovered') : t('terms.nonRefundable')}
-                    </span>
-
-                    {/* The tax is inside the figure above, not beside it, so it
-                        sits under that figure as a breakdown and never as its
-                        own charge line — a bidder who reads only the big number
-                        has still read the whole of what they will pay. */}
-                    {tax && (
-                      <div className="w-full basis-full text-right text-[11px] leading-snug text-muted-foreground">
-                        <p className="font-semibold text-primary">
-                          {t('terms.feeIncludesTax', { label: tax.label, rate: formatRate(tax.rate) })}
-                        </p>
-                        <p className="mt-0.5 tabular-nums">
-                          {t('terms.netLine', { label: tax.label })}: {tax.net.toFixed(2)} {currency}
-                        </p>
-                        <p className="tabular-nums">
-                          {t('terms.taxLine', { label: tax.label })}: {tax.amount.toFixed(2)} {currency}
-                        </p>
-                        {tax.registrationNumber && (
-                          <p className="mt-0.5 opacity-80">
-                            {t('terms.taxRegistration', {
-                              label: tax.label,
-                              number: tax.registrationNumber,
-                            })}
-                          </p>
+                {earned ? (
+                  /* What pays for this bid, in place of a fee: a carried-over
+                     bid if one is left, otherwise one free bid — with what the
+                     wallet holds once it is spent. */
+                  <div className="flex items-start justify-between gap-3 px-3 py-2.5">
+                    <dt className={cn(summaryLabel, 'mt-0.5')}>
+                      <Gift className="h-4 w-4 shrink-0" />
+                      {t('earned.feeRow')}:
+                    </dt>
+                    <dd className="flex flex-wrap items-center justify-end gap-x-2 gap-y-1">
+                      <span className="text-base font-extrabold leading-none text-success">
+                        {nextIsFree ? t('earned.carriedRow') : t('earned.oneFreeBid')}
+                      </span>
+                      <span className="rounded-full border border-border bg-secondary/60 px-2 py-0.5 text-[10px] font-bold leading-tight text-muted-foreground">
+                        {nextIsFree
+                          ? t('earned.carriedPill', { count: Math.max(0, creditsLeft - 1) })
+                          : t('earned.leftAfter', { count: Math.max(0, freeBids - 1) })}
+                      </span>
+                    </dd>
+                  </div>
+                ) : (
+                  <div className="flex items-start justify-between gap-3 px-3 py-2.5">
+                    <dt className={cn(summaryLabel, 'mt-0.5')}>
+                      <BadgeDollarSign className="h-4 w-4 shrink-0" />
+                      {t('auction.bidFee')}:
+                    </dt>
+                    <dd className="flex flex-wrap items-center justify-end gap-x-2 gap-y-1">
+                      <span
+                        className={cn(
+                          'text-lg font-extrabold leading-none tabular-nums',
+                          nextIsFree ? 'text-success' : 'text-destructive'
                         )}
-                      </div>
-                    )}
-                  </dd>
-                </div>
+                      >
+                        {(nextIsFree ? 0 : auction.bidFee).toFixed(2)}
+                        <span className="ml-1 text-xs font-semibold">{currency}</span>
+                      </span>
+                      <span
+                        className={cn(
+                          'rounded-full border px-2 py-0.5 text-[10px] font-bold leading-tight',
+                          nextIsFree
+                            ? 'border-success/40 bg-success/10 text-success'
+                            : 'border-destructive/40 bg-destructive/10 text-destructive'
+                        )}
+                      >
+                        {nextIsFree ? t('terms.feeCovered') : t('terms.nonRefundable')}
+                      </span>
+
+                      {/* The tax is inside the figure above, not beside it, so it
+                          sits under that figure as a breakdown and never as its
+                          own charge line — a bidder who reads only the big number
+                          has still read the whole of what they will pay. */}
+                      {tax && (
+                        <div className="w-full basis-full text-right text-[11px] leading-snug text-muted-foreground">
+                          <p className="font-semibold text-primary">
+                            {t('terms.feeIncludesTax', { label: tax.label, rate: formatRate(tax.rate) })}
+                          </p>
+                          <p className="mt-0.5 tabular-nums">
+                            {t('terms.netLine', { label: tax.label })}: {tax.net.toFixed(2)} {currency}
+                          </p>
+                          <p className="tabular-nums">
+                            {t('terms.taxLine', { label: tax.label })}: {tax.amount.toFixed(2)} {currency}
+                          </p>
+                          {tax.registrationNumber && (
+                            <p className="mt-0.5 opacity-80">
+                              {t('terms.taxRegistration', {
+                                label: tax.label,
+                                number: tax.registrationNumber,
+                              })}
+                            </p>
+                          )}
+                        </div>
+                      )}
+                    </dd>
+                  </div>
+                )}
               </dl>
 
               {/* What the fee buys and what it does not, in the bidder's words:
@@ -826,10 +960,10 @@ export function BidPanel({
                 <p className="text-[11px] leading-relaxed text-muted-foreground">
                   {nextIsFree && (
                     <span className="mb-1 block font-semibold text-success">
-                      {t('bid.freeNotice')}
+                      {earned ? t('earned.carriedCovers') : t('bid.freeNotice')}
                     </span>
                   )}
-                  {t('terms.feeExplainer')}
+                  {earned ? t('earned.explainer') : t('terms.feeExplainer')}
                   {tax && (
                     <span className="mt-1.5 block">
                       {t('terms.taxExplainer', {

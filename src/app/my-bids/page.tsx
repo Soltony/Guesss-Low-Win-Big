@@ -76,6 +76,7 @@ export default async function MyBidsPage() {
         amount: number | null;
         feeAmount: number;
         carriedOver: boolean;
+        earned: boolean;
         status: string;
         sequence: number;
         createdAt: string;
@@ -115,6 +116,7 @@ export default async function MyBidsPage() {
       }),
       feeAmount: toNum(bid.feeAmount),
       carriedOver: bid.carriedOver,
+      earned: Boolean(bid.earnedGrantId),
       status: bid.status,
       sequence: bid.sequence,
       createdAt: bid.createdAt.toISOString(),

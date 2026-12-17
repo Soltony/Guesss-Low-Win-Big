@@ -137,6 +137,11 @@ export default async function AuctionsPage({
                     {auction.title}
                   </Link>
                   <p className="text-xs text-muted-foreground">
+                    {auction.auctionType === 'EARNED' && (
+                      <span className="mr-1 rounded bg-primary/10 px-1.5 py-0.5 font-semibold text-primary">
+                        Earned
+                      </span>
+                    )}
                     {auction.category.name} · {auction.item.name}
                     {auction.featured && ' · ★ featured'}
                   </p>
@@ -145,7 +150,11 @@ export default async function AuctionsPage({
                   <StatusBadge status={auction.status} />
                 </td>
                 <td className="px-4 py-2.5 text-right tabular-nums">
-                  {toNum(auction.bidFee).toFixed(2)}
+                  {auction.auctionType === 'EARNED' ? (
+                    <span className="text-xs text-muted-foreground">free bid</span>
+                  ) : (
+                    toNum(auction.bidFee).toFixed(2)
+                  )}
                 </td>
                 <td className="px-4 py-2.5 text-right font-semibold tabular-nums">
                   {auction.bidCount}

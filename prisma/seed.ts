@@ -59,6 +59,9 @@ const ROLES = [
       categories: ['read', 'create', 'update'],
       content: ['read', 'create', 'update'],
       bidders: ['read', 'update'],
+      // Earning rules and wallet adjustments; maker-checker sends both to an
+      // approver when `security.requireApprovalForEarnedBids` is on.
+      'earned-bids': ['read', 'create', 'update'],
       notifications: ['read', 'update'],
       approvals: ['read'],
       reports: ['read'],
@@ -75,6 +78,7 @@ const ROLES = [
       bids: ['read'],
       winners: ['read', 'update', 'approve'],
       payments: ['read', 'update', 'approve'],
+      'earned-bids': ['read', 'approve'],
       approvals: ['read', 'update', 'approve'],
       reports: ['read'],
       settings: ['read'],
@@ -92,6 +96,10 @@ const ROLES = [
       winners: ['read'],
       payments: ['read', 'update', 'approve'],
       bidders: ['read'],
+      'earned-bids': ['read'],
+      // Reversing a deposit's free bids follows the money, so it sits with
+      // the team that reconciles deposits.
+      'earned-bids.events': ['read', 'update'],
       reports: ['read'],
       'audit-logs': ['read'],
     }),
@@ -106,6 +114,8 @@ const ROLES = [
       bids: ['read'],
       winners: ['read', 'update'],
       bidders: ['read', 'update'],
+      // A customer asking where their free bids went is a support call.
+      'earned-bids': ['read'],
       notifications: ['read'],
     }),
   },
@@ -122,12 +132,24 @@ const ROLES = [
       items: ['read'],
       categories: ['read'],
       bidders: ['read'],
+      'earned-bids': ['read'],
       approvals: ['read'],
       reports: ['read'],
       settings: ['read'],
       'audit-logs': ['read'],
     }),
   },
+];
+
+/**
+ * The starting earning programme: a deposit of 5,000 or more from another bank
+ * earns 2 free bids, and a referral that opens an account earns the referrer 3.
+ * Every figure is editable under Earned Bids → Earning rules. `minAmount` is
+ * inclusive, so set it to 5000.01 to reward only deposits strictly above 5,000.
+ */
+const DEFAULT_EARNING_RULES = [
+  { source: 'DEPOSIT', name: 'Deposit of 5,000 or more', minAmount: 5000, maxAmount: null, bidsAwarded: 2 },
+  { source: 'REFERRAL', name: 'Referral — account opened', minAmount: null, maxAmount: null, bidsAwarded: 3 },
 ];
 
 const CATEGORIES = [
@@ -277,6 +299,23 @@ async function seedTemplates() {
   console.log(`✓ ${DEFAULT_TEMPLATES.length} notification templates`);
 }
 
+/**
+ * Seeds the starting rules only into an empty programme: once an operator has
+ * configured anything — even by deleting the defaults and starting over — a
+ * re-run leaves their rules alone.
+ */
+async function seedEarningRules() {
+  const [rules, events] = await Promise.all([prisma.earningRule.count(), prisma.earningEvent.count()]);
+  if (rules > 0 || events > 0) {
+    console.log(`✓ earning rules (kept the ${rules} already configured)`);
+    return;
+  }
+  for (const rule of DEFAULT_EARNING_RULES) {
+    await prisma.earningRule.create({ data: { ...rule, active: true } });
+  }
+  console.log(`✓ ${DEFAULT_EARNING_RULES.length} default earning rules`);
+}
+
 async function seedTerms() {
   const existing = await prisma.termsAndConditions.findFirst({ where: { active: true } });
   if (existing) return;
@@ -409,6 +448,7 @@ async function main() {
   await seedSuperAdmin();
   await seedSettings();
   await seedTemplates();
+  await seedEarningRules();
   await seedTerms();
   await seedCatalog();
   await seedDemoAuctions();

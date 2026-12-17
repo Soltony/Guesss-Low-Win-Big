@@ -36,15 +36,18 @@ const PROTECTED_MINIAPP_API = [
   '/api/miniapp/me',
   '/api/miniapp/favorites',
   '/api/miniapp/wins',
+  '/api/miniapp/earned-bids',
 ];
 
 /**
  * Endpoints called by something other than our own browser session, which
  * therefore cannot be expected to present a same-origin `Origin` header. Each
- * carries its own authentication: the gateway signs its callback and the
- * scheduler holds a shared secret, both verified in the handler.
+ * carries its own authentication: the gateway signs its callback, the
+ * scheduler holds a shared secret, and each partner under /api/integrations
+ * holds its own API key (and, when configured, signs its requests) — all
+ * verified in the handler.
  */
-const ORIGIN_EXEMPT_PREFIXES = ['/api/payment/callback', '/api/cron'];
+const ORIGIN_EXEMPT_PREFIXES = ['/api/payment/callback', '/api/cron', '/api/integrations'];
 
 const STATE_CHANGING = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
 

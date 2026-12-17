@@ -19,6 +19,10 @@ export const TEMPLATE_CODES = {
   WINNER_ANNOUNCED: 'WINNER_ANNOUNCED',
   WINNER_REMINDER: 'WINNER_REMINDER',
   PRIZE_FULFILLED: 'PRIZE_FULFILLED',
+  EARNED_BIDS_DEPOSIT: 'EARNED_BIDS_DEPOSIT',
+  EARNED_BIDS_REFERRAL: 'EARNED_BIDS_REFERRAL',
+  EARNED_AUCTION_REAUCTIONED: 'EARNED_AUCTION_REAUCTIONED',
+  EARNED_REAUCTION_EXCLUDED: 'EARNED_REAUCTION_EXCLUDED',
 } as const;
 
 export type TemplateCode = (typeof TEMPLATE_CODES)[keyof typeof TEMPLATE_CODES];
@@ -208,5 +212,41 @@ export const DEFAULT_TEMPLATES: {
     channel: 'SMS',
     bodyEn: 'GuessLow: your prize for auction {code} has been marked as delivered. Enjoy!',
     bodyAm: 'GuessLow: ለጨረታ {code} ያሸነፉት ሽልማት ተሰጥቷል ተብሎ ተመዝግቧል። ደስ ይበልዎት!',
+  },
+  {
+    code: 'EARNED_BIDS_DEPOSIT',
+    name: 'Free bids earned — deposit',
+    channel: 'SMS',
+    bodyEn:
+      'GuessLow: your deposit of {amount} {currency} into your {bank} account earned you {bids} free bid(s). You now have {balance} free bid(s) to play on earned auctions. Valid until {expiry}.',
+    bodyAm:
+      'GuessLow: ወደ {bank} አካውንትዎ ያስገቡት {amount} {currency} {bids} ነፃ ጨረታ አስገኝቶልዎታል። አሁን በነፃ ጨረታዎች ላይ የሚጠቀሙበት {balance} ነፃ ጨረታ አለዎት። የሚያገለግለው እስከ {expiry} ድረስ ነው።',
+  },
+  {
+    code: 'EARNED_BIDS_REFERRAL',
+    name: 'Free bids earned — referral',
+    channel: 'SMS',
+    bodyEn:
+      'GuessLow: someone you referred just opened an account — you earned {bids} free bid(s). You now have {balance} free bid(s) to play on earned auctions. Valid until {expiry}.',
+    bodyAm:
+      'GuessLow: የጋበዙት ሰው አካውንት ከፍቷል — {bids} ነፃ ጨረታ አግኝተዋል። አሁን በነፃ ጨረታዎች ላይ የሚጠቀሙበት {balance} ነፃ ጨረታ አለዎት። የሚያገለግለው እስከ {expiry} ድረስ ነው።',
+  },
+  {
+    code: 'EARNED_AUCTION_REAUCTIONED',
+    name: 'Earned auction re-auctioned',
+    channel: 'SMS',
+    bodyEn:
+      'GuessLow: auction {code} ({title}) closed with no winner and is being re-run as {newCode}, open until {deadline}. Your {carriedBids} free bid(s) from it carry over — after those, each bid uses one of your earned free bids.',
+    bodyAm:
+      'GuessLow: ጨረታ {code} ({title}) ያለ አሸናፊ ተዘግቷል፤ በ{newCode} እንደገና ይካሄዳል፣ እስከ {deadline} ክፍት ነው። በእሱ ላይ የተጠቀሙባቸው {carriedBids} ነፃ ጨረታዎች ተላልፈዋል — ከዚያ በኋላ እያንዳንዱ ጨረታ ካገኙት ነፃ ጨረታ አንዱን ይጠቀማል።',
+  },
+  {
+    code: 'EARNED_REAUCTION_EXCLUDED',
+    name: 'Earned re-auction closed to previous bidders',
+    channel: 'SMS',
+    bodyEn:
+      'GuessLow: auction {code} ({title}) closed with no winner and is being re-run as {newCode}. This round is open to new bidders only. Any free bids you still hold stay in your wallet for other earned auctions.',
+    bodyAm:
+      'GuessLow: ጨረታ {code} ({title}) ያለ አሸናፊ ተዘግቷል፤ በ{newCode} እንደገና ይካሄዳል። ይህ ዙር ለአዲስ ተጫራቾች ብቻ ክፍት ነው። ያልተጠቀሙባቸው ነፃ ጨረታዎች ለሌሎች ነፃ ጨረታዎች በዋሌትዎ ውስጥ ይቆያሉ።',
   },
 ];

@@ -28,6 +28,11 @@ export interface PublicAuction {
   categoryName: string;
   retailPrice: number;
   /**
+   * PAID charges `bidFee` per bid; EARNED charges nothing and spends one of the
+   * bidder's earned free bids per bid instead (its `bidFee` is always 0).
+   */
+  auctionType: 'PAID' | 'EARNED';
+  /**
    * Gross service fee per bid — the whole of what leaves the wallet. When tax
    * is on, `tax` below says how much of this figure is tax; it is never added
    * to it, so a bidder quoted 30.00 pays 30.00 either way.
@@ -132,8 +137,9 @@ function mapAuction(
     categoryId: auction.categoryId,
     categoryName: auction.category?.name ?? '',
     retailPrice: toNum(auction.item?.retailPrice),
-    bidFee: toNum(auction.bidFee),
-    tax: publicTax(toNum(auction.bidFee), settings),
+    auctionType: auction.auctionType === 'EARNED' ? 'EARNED' : 'PAID',
+    bidFee: auction.auctionType === 'EARNED' ? 0 : toNum(auction.bidFee),
+    tax: auction.auctionType === 'EARNED' ? null : publicTax(toNum(auction.bidFee), settings),
     minBidAmount: toNum(auction.minBidAmount),
     maxBidAmount: toNum(auction.maxBidAmount),
     bidStep: toNum(auction.bidStep),
@@ -189,6 +195,8 @@ export interface BrowseOptions {
    * awarded something, which is what a reader asking to see the winners means.
    */
   status?: 'LIVE' | 'ENDING_SOON' | 'ENDED' | 'WINNERS' | 'ALL';
+  /** Only paid auctions, or only the earned ones played with free bids. */
+  auctionType?: 'PAID' | 'EARNED';
   take?: number;
   skip?: number;
 }
@@ -204,6 +212,7 @@ export async function browseAuctions(options: BrowseOptions = {}) {
   const where: any = {
     status: { in: PUBLIC_STATUSES },
     ...(options.categoryId ? { categoryId: options.categoryId } : {}),
+    ...(options.auctionType ? { auctionType: options.auctionType } : {}),
     ...(options.search
       ? {
           OR: [
@@ -244,6 +253,11 @@ export async function browseAuctions(options: BrowseOptions = {}) {
   ]);
 
   return { auctions: rows.map((a) => mapAuction(a, settings)), total };
+}
+
+/** Earned auctions open to bid on right now — whether the free-bid filter is worth offering. */
+export async function countLiveEarnedAuctions(): Promise<number> {
+  return prisma.auction.count({ where: { status: 'LIVE', auctionType: 'EARNED' } });
 }
 
 export async function getHomeData() {
@@ -493,6 +507,7 @@ export async function getMyBidsForAuction(bidderId: string, auctionId: string) {
       amountCipher: true,
       feeAmount: true,
       carriedOver: true,
+      earnedGrantId: true,
       status: true,
       sequence: true,
       createdAt: true,
@@ -506,6 +521,7 @@ export async function getMyBidsForAuction(bidderId: string, auctionId: string) {
     amount: tryDecryptBidAmount(b.amountCipher, { auctionId, bidderId }),
     feeAmount: toNum(b.feeAmount),
     carriedOver: b.carriedOver,
+    earned: Boolean(b.earnedGrantId),
     status: b.status,
     sequence: b.sequence,
     createdAt: b.createdAt.toISOString(),

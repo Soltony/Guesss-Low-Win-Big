@@ -6,6 +6,7 @@ import { getSettings } from '@/lib/settings';
 import { parseReauctionConfig, reauctionDefaults } from '@/lib/reauction';
 import { round2, toNum } from '@/lib/format';
 import { applyListToAuction, ParticipantListError } from '@/lib/participant-lists';
+import { AUCTION_TYPES, type AuctionType } from '@/lib/types';
 
 export const dynamic = 'force-dynamic';
 
@@ -45,6 +46,7 @@ export async function GET(req: NextRequest) {
       code: a.code,
       title: a.title,
       status: a.status,
+      auctionType: a.auctionType,
       category: a.category.name,
       item: a.item.name,
       bidFee: toNum(a.bidFee),
@@ -112,7 +114,15 @@ export async function POST(req: NextRequest) {
   }
   if (endAt <= startAt) return jsonError('The end time must be after the start time.', 400);
 
-  const bidFee = round2(Number(body.bidFee ?? settings['bidding.defaultBidFee']));
+  const auctionType = body.auctionType === undefined ? 'PAID' : String(body.auctionType);
+  if (!AUCTION_TYPES.includes(auctionType as AuctionType)) {
+    return jsonError(`Auction type must be one of: ${AUCTION_TYPES.join(', ')}.`, 400);
+  }
+
+  // An earned auction never charges a fee — each bid spends an earned free bid
+  // instead — so whatever fee the form carried is not stored.
+  const bidFee =
+    auctionType === 'EARNED' ? 0 : round2(Number(body.bidFee ?? settings['bidding.defaultBidFee']));
   const minBidAmount = round2(Number(body.minBidAmount ?? settings['bidding.defaultMinBid']));
   const maxBidAmount = round2(Number(body.maxBidAmount ?? settings['bidding.defaultMaxBid']));
   const bidStep = round2(Number(body.bidStep ?? settings['bidding.defaultBidStep']));
@@ -155,6 +165,7 @@ export async function POST(req: NextRequest) {
       subtitle: body.subtitle ? String(body.subtitle) : undefined,
       itemId,
       categoryId: item.categoryId,
+      auctionType,
       bidFee,
       minBidAmount,
       maxBidAmount,
@@ -188,6 +199,7 @@ export async function POST(req: NextRequest) {
     details: {
       code,
       title,
+      auctionType,
       bidFee,
       minBidAmount,
       maxBidAmount,

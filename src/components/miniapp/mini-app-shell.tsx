@@ -1,12 +1,13 @@
 'use client';
 
 import Link from 'next/link';
-import { Gavel, User } from 'lucide-react';
+import { Gavel, Gift, User } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { LANGUAGES } from '@/lib/i18n';
 import { LanguageProvider, useLanguage } from './language-provider';
 import { AdPopup } from './ad-popup';
 import { PaymentWatcher } from './payment-watcher';
+import { EarnedWalletProvider, useEarnedWallet, type WalletSnapshot } from './earned-wallet';
 import { Logo } from '@/components/icons';
 import { splitBrandName, useBrandName } from '@/components/brand-provider';
 import type { Language } from '@/lib/types';
@@ -19,6 +20,8 @@ export interface ShellUser {
   activeBids: number;
   /** Session was created through the authorization bypass. */
   isTest: boolean;
+  /** Free bids earned outside GuessLow, spent on earned auctions. */
+  wallet: WalletSnapshot;
 }
 
 /** Segmented control — clearer than a dropdown for exactly two languages. */
@@ -51,6 +54,31 @@ function LanguageToggle() {
   );
 }
 
+/**
+ * Free-bid balance, shown once there is something to spend or a way to earn
+ * some — a customer the programme cannot reach is not shown an empty wallet.
+ */
+function FreeBidsChip() {
+  const { wallet } = useEarnedWallet();
+  const { t } = useLanguage();
+  if (!wallet || (wallet.available === 0 && !wallet.earning)) return null;
+
+  return (
+    <Link
+      href="/free-bids"
+      className="gl-chip-dark hover:bg-white/20"
+      aria-label={
+        wallet.available === 1
+          ? t('earned.balanceOne')
+          : t('earned.balance', { count: wallet.available })
+      }
+    >
+      <Gift className="h-3.5 w-3.5" />
+      <span className="tabular-nums">{wallet.available}</span>
+    </Link>
+  );
+}
+
 function TopBar({ user }: { user: ShellUser | null }) {
   const name = useBrandName();
   const [head, tail] = splitBrandName(name);
@@ -63,11 +91,12 @@ function TopBar({ user }: { user: ShellUser | null }) {
             auction list instead. */}
         <Link
           href={user ? '/' : '/auctions'}
-          className="flex items-center gap-2"
+          className="flex min-w-0 items-center gap-2"
           aria-label={`${name} home`}
         >
-          <Logo className="h-8 w-8 text-black" />
-          <span className="text-[17px] font-bold tracking-tight">
+          <Logo className="h-8 w-8 shrink-0 text-black" />
+          {/* Truncates rather than pushing the chips off a narrow screen. */}
+          <span className="truncate text-[17px] font-bold tracking-tight">
             {head}
             {tail && <span className="text-primary">{tail}</span>}
           </span>
@@ -76,6 +105,8 @@ function TopBar({ user }: { user: ShellUser | null }) {
         <div className="flex-1" />
 
         <LanguageToggle />
+
+        {user && <FreeBidsChip />}
 
         <Link
           href="/my-bids"
@@ -107,30 +138,32 @@ export function MiniAppShell({
 }) {
   return (
     <LanguageProvider initialLang={user?.language ?? 'en'}>
-      <div className="flex min-h-screen flex-col bg-background">
-        {user?.isTest && (
-          <div className="bg-accent px-4 py-1.5 text-center text-[11px] font-semibold uppercase tracking-wide text-accent-foreground">
-            Test session — authorization bypassed, no fees charged
-          </div>
-        )}
-        <TopBar user={user} />
-        <main
-          className="mx-auto w-full max-w-3xl flex-1"
-          style={{ paddingBottom: 'calc(env(safe-area-inset-bottom, 0px) + 1.5rem)' }}
-        >
-          {children}
-        </main>
-        {/* Only a connected bidder can be served an ad — the endpoint needs the
-            session, and impressions are tracked per bidder. */}
-        {user && <AdPopup />}
+      <EarnedWalletProvider initial={user?.wallet ?? null}>
+        <div className="flex min-h-screen flex-col bg-background">
+          {user?.isTest && (
+            <div className="bg-accent px-4 py-1.5 text-center text-[11px] font-semibold uppercase tracking-wide text-accent-foreground">
+              Test session — authorization bypassed, no fees charged
+            </div>
+          )}
+          <TopBar user={user} />
+          <main
+            className="mx-auto w-full max-w-3xl flex-1"
+            style={{ paddingBottom: 'calc(env(safe-area-inset-bottom, 0px) + 1.5rem)' }}
+          >
+            {children}
+          </main>
+          {/* Only a connected bidder can be served an ad — the endpoint needs the
+              session, and impressions are tracked per bidder. */}
+          {user && <AdPopup />}
 
-        {/* Outside `main`, and outside every sheet and route, because the fee
-            collection it watches outlives all of them: the bid sheet closes,
-            the host takes the screen for its PIN keypad, and the webview may
-            be reloaded before the payment settles. Mounted here it survives
-            that and resumes the wait on boot. */}
-        {user && <PaymentWatcher />}
-      </div>
+          {/* Outside `main`, and outside every sheet and route, because the fee
+              collection it watches outlives all of them: the bid sheet closes,
+              the host takes the screen for its PIN keypad, and the webview may
+              be reloaded before the payment settles. Mounted here it survives
+              that and resumes the wait on boot. */}
+          {user && <PaymentWatcher />}
+        </div>
+      </EarnedWalletProvider>
     </LanguageProvider>
   );
 }

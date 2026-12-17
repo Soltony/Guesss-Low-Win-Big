@@ -3,6 +3,7 @@ import { getSetting, getSettings } from './settings';
 import { createAuditLog } from './audit-log';
 import { toNum } from './format';
 import { createReauction, decideReauction, isWinnerValid, releaseBidCredit } from './reauction';
+import { releaseEarnedBid } from './earned-bids';
 import { buildBidLedger, groupByAmount, publishBidLedger } from './bid-ledger';
 import { decryptBidAmount } from './bid-crypto';
 import { claimDeadlineFrom } from './claim-window';
@@ -117,32 +118,53 @@ export async function expireStalePendingBids(): Promise<number> {
 
   const stale = await prisma.bid.findMany({
     where: { status: 'PENDING_PAYMENT', createdAt: { lt: cutoff } },
-    select: { id: true, bidderId: true, auctionId: true, carriedOver: true },
+    select: { id: true, bidderId: true, auctionId: true, carriedOver: true, earnedGrantId: true },
     take: 500,
   });
   if (stale.length === 0) return 0;
 
-  const ids = stale.map((b) => b.id);
-  await prisma.bid.updateMany({
-    where: { id: { in: ids } },
-    data: {
-      status: 'VOID',
-      voidedAt: new Date(),
-      voidReason: `Payment not confirmed within ${timeoutMinutes} minutes`,
-    },
-  });
+  const voided = {
+    status: 'VOID',
+    voidedAt: new Date(),
+    voidReason: `Payment not confirmed within ${timeoutMinutes} minutes`,
+  };
+
+  // Re-checked on the write, so a payment that confirms between the read above
+  // and this update is not voided after the fact.
+  const funded = stale.filter((b) => b.carriedOver || b.earnedGrantId);
+  const plainIds = stale.filter((b) => !b.carriedOver && !b.earnedGrantId).map((b) => b.id);
+  let count = 0;
+  if (plainIds.length > 0) {
+    const result = await prisma.bid.updateMany({
+      where: { id: { in: plainIds }, status: 'PENDING_PAYMENT' },
+      data: voided,
+    });
+    count += result.count;
+  }
+
+  // Carried and earned bids confirm instantly so they rarely land here, but a
+  // voided one must hand back the prepaid or free bid that funded it rather
+  // than burn it — once, and only if this sweep is what voided it.
+  for (const bid of funded) {
+    const released = await prisma.$transaction(async (tx) => {
+      const moved = await tx.bid.updateMany({
+        where: { id: bid.id, status: 'PENDING_PAYMENT' },
+        data: voided,
+      });
+      if (moved.count === 0) return false;
+      if (bid.carriedOver) await releaseBidCredit(bid.bidderId, bid.auctionId, tx);
+      if (bid.earnedGrantId) await releaseEarnedBid(bid.earnedGrantId, tx);
+      return true;
+    });
+    if (released) count += 1;
+  }
+
   await prisma.paymentTransaction.updateMany({
-    where: { bidId: { in: ids }, status: 'PENDING' },
+    where: { bidId: { in: stale.map((b) => b.id) }, status: 'PENDING', bid: { status: 'VOID' } },
     data: { status: 'EXPIRED', failureReason: 'Bid expired before payment confirmation' },
   });
 
-  // Carried bids confirm instantly so they rarely land here, but a voided one
-  // must hand its prepaid bid back rather than burn it.
-  for (const bid of stale.filter((b) => b.carriedOver)) {
-    await releaseBidCredit(bid.bidderId, bid.auctionId);
-  }
-
-  return ids.length;
+  return count;
 }
 
 export interface SettlementOutcome {

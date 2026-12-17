@@ -7,6 +7,7 @@ import {
   CheckCircle2,
   Eye,
   Flame,
+  Gift,
   Loader2,
   Lock,
   Package,
@@ -23,6 +24,7 @@ import { BidSheet } from './bid-sheet';
 import { BidLedgerSheet } from './bid-ledger-sheet';
 import { FavoriteButton } from './favorite-button';
 import { useLanguage } from './language-provider';
+import { useEarnedWallet } from './earned-wallet';
 import type { PublicAuction } from '@/lib/miniapp-data';
 import type { LedgerOverview } from '@/lib/bid-ledger';
 
@@ -33,6 +35,8 @@ interface MyBid {
   feeAmount: number;
   /** Paid for in an earlier round of this auction, so no fee was charged again. */
   carriedOver?: boolean;
+  /** Paid for with one of the bidder's earned free bids. */
+  earned?: boolean;
   status: string;
   sequence: number;
   createdAt: string;
@@ -80,6 +84,7 @@ export function AuctionDetail({
   blockedReason?: string | null;
 }) {
   const { t, lang } = useLanguage();
+  const { wallet } = useEarnedWallet();
   const [activeImage, setActiveImage] = useState(0);
   const [bidding, setBidding] = useState(false);
   const [ledgerOpen, setLedgerOpen] = useState(false);
@@ -89,6 +94,9 @@ export function AuctionDetail({
   // How the bidder's remaining allowance in this round divides into bids they
   // have already paid for and bids that will be charged.
   const allowance = splitCarriedBids(remaining, carriedBids);
+  /** Played with earned free bids instead of a fee. */
+  const earned = auction.auctionType === 'EARNED';
+  const freeBids = wallet?.available ?? 0;
   const images = auction.images;
   const endsWithin24h = new Date(auction.endAt).getTime() - Date.now() < 86_400_000;
 
@@ -97,6 +105,10 @@ export function AuctionDetail({
   // fixed depth the bidder has to scroll back to.
   const showBidBar = !auction.settled && connected;
   const barDisabled = !isLive || Boolean(blockedReason) || remaining === 0;
+  // Nothing to bid with yet: the bar's job becomes pointing at how to earn
+  // some, which is the one thing that would let this bidder take part.
+  const needsFreeBids =
+    earned && wallet !== null && !barDisabled && allowance.free === 0 && freeBids === 0;
 
   return (
     <div className={cn('pb-10', showBidBar && 'pb-28')}>
@@ -226,7 +238,10 @@ export function AuctionDetail({
         {/* gap-px over a border-coloured backdrop gives clean hairlines in both
             directions without divide-x/y edge cases at the row breaks. */}
         <dl className="grid grid-cols-2 gap-px overflow-hidden rounded-2xl border border-border bg-border">
-          <Fact label={t('auction.bidFee')} value={`${auction.bidFee.toFixed(2)} ${currency}`} />
+          <Fact
+            label={t('auction.bidFee')}
+            value={earned ? t('earned.perBid') : `${auction.bidFee.toFixed(2)} ${currency}`}
+          />
           <Fact
             label={t('auction.range')}
             value={`${auction.minBidAmount.toFixed(2)} – ${auction.maxBidAmount.toFixed(2)}`}
@@ -257,6 +272,37 @@ export function AuctionDetail({
         </section>
       )}
 
+      {/* ---------- Earned-auction notice ----------
+          The one thing that sets this auction apart: it costs a free bid, not
+          a fee, so the bidder needs to know what they hold and where more
+          come from before they open the form. */}
+      {earned && (
+        <section className="px-4 pt-4">
+          <div className="gl-panel space-y-1.5 border-l-4 border-l-primary px-4 py-3">
+            <p className="flex items-center justify-between gap-2 text-sm font-bold">
+              <span className="flex items-center gap-1.5">
+                <Gift className="h-4 w-4 text-primary" />
+                {t('earned.auctionLabel')}
+              </span>
+              {wallet && (
+                <span className="gl-pill border-primary/40 bg-primary/10 tabular-nums text-primary">
+                  {freeBids === 1 ? t('earned.balanceOne') : t('earned.balance', { count: freeBids })}
+                </span>
+              )}
+            </p>
+            <p className="text-xs leading-relaxed text-muted-foreground">{t('earned.walletSub')}</p>
+            {wallet && (
+              <Link
+                href="/free-bids"
+                className="inline-block text-xs font-semibold text-primary underline-offset-2 hover:underline"
+              >
+                {freeBids > 0 ? t('earned.seeWallet') : t('earned.howToEarn')} →
+              </Link>
+            )}
+          </div>
+        </section>
+      )}
+
       {/* ---------- Re-auction notice ---------- */}
       {auction.reauctionRound > 0 && (
         <section className="px-4 pt-4">
@@ -271,7 +317,11 @@ export function AuctionDetail({
                 : 'This auction closed without a winner and is running again. '}
               {blockedReason
                 ? blockedReason
-                : carriedBids > 0
+                : earned
+                  ? carriedBids > 0
+                    ? t('earned.carriedNotice', { count: allowance.free })
+                    : t('earned.carriedDefault')
+                  : carriedBids > 0
                   ? `${carriedBids} bid${carriedBids === 1 ? '' : 's'} you already paid for carried over. Your next ${
                       allowance.free
                     } bid${allowance.free === 1 ? '' : 's'} here cost nothing; after that it is ${auction.bidFee.toFixed(
@@ -386,6 +436,9 @@ export function AuctionDetail({
                     {bid.carriedOver && (
                       <span className="ml-1 font-semibold text-success">· carried over</span>
                     )}
+                    {bid.earned && (
+                      <span className="ml-1 font-semibold text-primary">· {t('earned.freeBidTag')}</span>
+                    )}
                   </p>
                 </div>
 
@@ -474,38 +527,62 @@ export function AuctionDetail({
               className="mx-auto flex w-full max-w-3xl items-center gap-3 px-4 pt-3"
               style={{ paddingBottom: 'calc(env(safe-area-inset-bottom, 0px) + 0.75rem)' }}
             >
-              <div className="shrink-0">
-                <p className="text-[11px] font-medium uppercase tracking-wide text-muted-foreground">
-                  {allowance.free > 0 ? 'Next bid' : t('auction.bidFee')}
-                </p>
-                <p className="text-sm font-bold tabular-nums">
-                  {allowance.free > 0
-                    ? 'Free'
-                    : `${auction.bidFee.toFixed(2)} ${currency}`}
-                </p>
-              </div>
+              {earned ? (
+                <div className="shrink-0">
+                  <p className="text-[11px] font-medium uppercase tracking-wide text-muted-foreground">
+                    {allowance.free > 0 ? t('earned.nextBid') : t('earned.myFreeBids')}
+                  </p>
+                  <p className="flex items-center gap-1 text-sm font-bold tabular-nums">
+                    <Gift className="h-3.5 w-3.5 text-primary" />
+                    {allowance.free > 0
+                      ? t('earned.carriedPill', { count: allowance.free })
+                      : freeBids}
+                  </p>
+                </div>
+              ) : (
+                <div className="shrink-0">
+                  <p className="text-[11px] font-medium uppercase tracking-wide text-muted-foreground">
+                    {allowance.free > 0 ? 'Next bid' : t('auction.bidFee')}
+                  </p>
+                  <p className="text-sm font-bold tabular-nums">
+                    {allowance.free > 0
+                      ? 'Free'
+                      : `${auction.bidFee.toFixed(2)} ${currency}`}
+                  </p>
+                </div>
+              )}
 
-              <button
-                type="button"
-                onClick={() => setBidding(true)}
-                disabled={barDisabled}
-                aria-haspopup="dialog"
-                aria-expanded={bidding}
-                className={cn(
-                  'gl-gold flex flex-1 items-center justify-center gap-2 rounded-xl px-4 py-3.5 text-sm font-bold',
-                  barDisabled && 'cursor-not-allowed opacity-50'
-                )}
-              >
-                {!isLive
-                  ? auction.status === 'SCHEDULED'
-                    ? t('auction.scheduled')
-                    : t('auction.ended')
-                  : blockedReason
-                    ? 'Not open to you'
-                    : remaining === 0
-                      ? 'Bid limit reached'
-                      : t('auction.submitBid')}
-              </button>
+              {needsFreeBids ? (
+                <Link
+                  href="/free-bids"
+                  className="gl-gold flex flex-1 items-center justify-center gap-2 rounded-xl px-4 py-3.5 text-sm font-bold"
+                >
+                  <Gift className="h-4 w-4" />
+                  {t('earned.howToEarn')}
+                </Link>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => setBidding(true)}
+                  disabled={barDisabled}
+                  aria-haspopup="dialog"
+                  aria-expanded={bidding}
+                  className={cn(
+                    'gl-gold flex flex-1 items-center justify-center gap-2 rounded-xl px-4 py-3.5 text-sm font-bold',
+                    barDisabled && 'cursor-not-allowed opacity-50'
+                  )}
+                >
+                  {!isLive
+                    ? auction.status === 'SCHEDULED'
+                      ? t('auction.scheduled')
+                      : t('auction.ended')
+                    : blockedReason
+                      ? 'Not open to you'
+                      : remaining === 0
+                        ? 'Bid limit reached'
+                        : t('auction.submitBid')}
+                </button>
+              )}
             </div>
           </div>
 

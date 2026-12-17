@@ -73,6 +73,7 @@ export default async function EditAuctionPage({
       <AuctionForm
         mode="edit"
         economicsLocked={hasBids}
+        typeLocked={auction.reauctionRound > 0}
         items={items.map((item) => ({
           id: item.id,
           name: item.name,
@@ -94,6 +95,7 @@ export default async function EditAuctionPage({
         }}
         initial={{
           id: auction.id,
+          auctionType: auction.auctionType === 'EARNED' ? 'EARNED' : 'PAID',
           itemId: auction.itemId,
           title: auction.title,
           titleAm: auction.titleAm ?? '',

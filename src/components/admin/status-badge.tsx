@@ -36,6 +36,12 @@ const MAP: Record<string, { label: string; variant: Variant }> = {
   APPROVED: { label: 'Approved', variant: 'success' },
   REJECTED: { label: 'Rejected', variant: 'destructive' },
 
+  // Earned bids
+  GRANTED: { label: 'Granted', variant: 'success' },
+  CAPPED: { label: 'Capped', variant: 'warning' },
+  NOT_ELIGIBLE: { label: 'Not eligible', variant: 'outline' },
+  REVOKED: { label: 'Revoked', variant: 'destructive' },
+
   // Generic
   INACTIVE: { label: 'Inactive', variant: 'outline' },
   SUSPENDED: { label: 'Suspended', variant: 'warning' },

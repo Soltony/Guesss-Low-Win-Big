@@ -6,6 +6,7 @@ import Link from 'next/link';
 import {
   ChevronRight,
   Gavel,
+  Gift,
   Headphones,
   Loader2,
   ShieldCheck,
@@ -15,6 +16,7 @@ import {
 import { cn } from '@/lib/utils';
 import { useToast } from '@/hooks/use-toast';
 import { useLanguage } from './language-provider';
+import { useEarnedWallet } from './earned-wallet';
 import { LANGUAGES } from '@/lib/i18n';
 import { Badge } from '@/components/ui/badge';
 import type { Language } from '@/lib/types';
@@ -43,6 +45,7 @@ export function ProfileView({
   const router = useRouter();
   const { toast } = useToast();
   const { t, lang, setLang } = useLanguage();
+  const { wallet } = useEarnedWallet();
   const [name, setName] = useState(profile.fullName ?? '');
   const [saving, setSaving] = useState(false);
 
@@ -173,8 +176,13 @@ export function ProfileView({
         {/* Links */}
         <nav className="gl-card divide-y divide-border overflow-hidden">
           {[
-            { href: '/my-bids', label: t('nav.myBids'), icon: Gavel },
-            { href: '/wins', label: t('wins.title'), icon: Trophy },
+            { href: '/my-bids', label: t('nav.myBids'), icon: Gavel, count: null },
+            { href: '/wins', label: t('wins.title'), icon: Trophy, count: null },
+            // Offered once there is something to spend or a way to earn some,
+            // the same rule the top bar's free-bid chip follows.
+            ...(wallet && (wallet.available > 0 || wallet.earning)
+              ? [{ href: '/free-bids', label: t('earned.myFreeBids'), icon: Gift, count: wallet.available }]
+              : []),
           ].map((item) => (
             <Link
               key={item.href}
@@ -183,6 +191,9 @@ export function ProfileView({
             >
               <item.icon className="h-4 w-4 text-muted-foreground" strokeWidth={1.75} />
               <span className="flex-1 text-sm font-medium">{item.label}</span>
+              {item.count !== null && (
+                <span className="text-sm font-semibold tabular-nums text-primary">{item.count}</span>
+              )}
               <ChevronRight className="h-4 w-4 text-muted-foreground" />
             </Link>
           ))}

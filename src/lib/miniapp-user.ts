@@ -1,5 +1,6 @@
 import prisma from './prisma';
 import { getBidderSession } from './session';
+import { miniAppWallet } from './earned-bids';
 import type { ShellUser } from '@/components/miniapp/mini-app-shell';
 import type { Language } from './types';
 
@@ -17,9 +18,14 @@ export async function getShellUser(): Promise<ShellUser | null> {
   });
   if (!bidder) return null;
 
-  const activeBids = await prisma.bid.count({
-    where: { bidderId: bidder.id, status: 'ACTIVE' },
-  });
+  const [activeBids, wallet] = await Promise.all([
+    prisma.bid.count({
+      where: { bidderId: bidder.id, status: 'ACTIVE' },
+    }),
+    // Keyed by phone, so bids earned before the customer first opened
+    // GuessLow are already here on their first visit.
+    miniAppWallet(bidder.phoneNumber),
+  ]);
 
   return {
     bidderId: bidder.id,
@@ -28,6 +34,7 @@ export async function getShellUser(): Promise<ShellUser | null> {
     language: (bidder.language === 'am' ? 'am' : 'en') as Language,
     activeBids,
     isTest: Boolean(session.isTest),
+    wallet,
   };
 }
 

@@ -49,6 +49,8 @@ model User {
   moderatedBidders   Bidder[]             @relation("BidderModeratedBy")
   addedParticipants  AuctionParticipant[] @relation("ParticipantAddedBy")
   createdLists       ParticipantList[]    @relation("ListCreatedBy")
+  earningRules       EarningRule[]        @relation("EarningRuleCreatedBy")
+  earnedGrants       EarnedBidGrant[]     @relation("EarnedGrantCreatedBy")
 
   @@index([roleId])
 }
@@ -237,6 +239,12 @@ model Auction {
   item       Item     @relation(fields: [itemId], references: [id], onDelete: NoAction, onUpdate: NoAction)
   categoryId String
   category   Category @relation(fields: [categoryId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+
+  // How a bid is paid for. PAID charges `bidFee` through the super-app wallet;
+  // EARNED charges nothing and spends one free bid from the bidder's earned-bid
+  // wallet instead, so `bidFee` is held at 0. Locks with the other economics
+  // once a bid is placed. See src/lib/earned-bids.ts.
+  auctionType String @default("PAID") // PAID | EARNED
 
   // Economics — every one of these is configurable per auction from the admin.
   bidFee         Decimal @db.Decimal(18, 2) // service fee charged per bid
@@ -454,6 +462,13 @@ model Bid {
   // auction's chain, so `feeAmount` is 0 and no new charge was raised.
   carriedOver Boolean @default(false)
 
+  // Funded by one free bid from this grant in the bidder's earned-bid wallet —
+  // the only way to pay for a bid on an EARNED auction. `feeAmount` is 0. Kept
+  // so a bid that never counts hands its free bid back to the grant it came
+  // from, and so a re-auction can carry earned bids forward like paid ones.
+  earnedGrantId String?
+  earnedGrant   EarnedBidGrant? @relation(fields: [earnedGrantId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+
   // Filled in at settlement; null while the auction is running so nothing
   // about uniqueness can leak to bidders mid-auction.
   isUnique         Boolean?
@@ -487,6 +502,7 @@ model Bid {
   @@index([bidderId, auctionId])
   @@index([createdAt])
   @@index([bidderId, auctionId, requestId])
+  @@index([earnedGrantId])
 }
 
 // Bids a bidder already paid for in an earlier round, spendable on one
@@ -520,6 +536,149 @@ model BidCredit {
   @@index([auctionId])
   @@index([bidderId])
   @@index([rootAuctionId])
+}
+
+// --------------------------------------
+// EARNED BIDS
+// --------------------------------------
+// Free bids customers earn outside GuessLow — a deposit into their account
+// from another bank, a friend they referred opening an account — spendable on
+// EARNED auctions. Partners notify us through /api/integrations/*; the rules
+// that turn an event into bids are configured under Earned Bids in the admin.
+// See src/lib/earned-bids.ts and src/lib/earned-rules.ts.
+
+// What a qualifying event is worth. A DEPOSIT rule is a tier on the amount of
+// one deposit; a REFERRAL rule is what the referrer earns per account opened.
+// Either can be time-boxed for a campaign. When several live rules match one
+// event the most generous wins, so a campaign tier outbids the standing one for
+// as long as it runs and the standing one takes over again afterwards.
+model EarningRule {
+  id          String    @id @default(cuid())
+  source      String // DEPOSIT | REFERRAL
+  name        String
+  // Deposit tiers only. `minAmount` is inclusive; a null `maxAmount` is open.
+  minAmount   Decimal?  @db.Decimal(18, 2)
+  maxAmount   Decimal?  @db.Decimal(18, 2)
+  bidsAwarded Int
+  active      Boolean   @default(true)
+  // Campaign window. Null on either side leaves that side open.
+  startsAt    DateTime?
+  endsAt      DateTime?
+
+  createdById String?
+  createdBy   User?     @relation("EarningRuleCreatedBy", fields: [createdById], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+
+  events EarningEvent[]
+  grants EarnedBidGrant[]
+
+  @@index([source, active])
+  @@index([createdById])
+}
+
+// One notification from a partner — a deposit from core banking, a referral
+// from the referral app — recorded exactly once, whatever it turned out to earn.
+//
+// `dedupeKey` is what makes a partner's retry harmless, and the database
+// enforces it: `DEPOSIT:<transaction ref>` for a deposit and
+// `REFERRAL:<referee phone>` for a referral. The same deposit is never
+// rewarded twice, and a person can only ever be referred once, however many
+// referrers claim them.
+model EarningEvent {
+  id          String @id @default(cuid())
+  source      String // DEPOSIT | REFERRAL
+  partner     String // CORE_BANKING | REFERRAL_APP
+  externalRef String @db.NVarChar(128) // the partner's own reference
+  dedupeKey   String @unique @db.NVarChar(160)
+
+  // Who earns: the depositor, or the referrer. Normalized to 251XXXXXXXXX, the
+  // same form as Bidder.phoneNumber, which is what joins the two.
+  phoneNumber   String
+  // Referrals only: the new customer who opened the account.
+  refereePhone  String?
+  // The last four digits only: enough to trace with the bank, never the number.
+  accountMasked String?
+
+  amount     Decimal?  @db.Decimal(18, 2) // deposits only
+  currency   String?
+  sourceBank String? // deposits: the bank the money came from
+  occurredAt DateTime? // when the partner says it happened
+
+  status      String // GRANTED | CAPPED | NOT_ELIGIBLE
+  reasonCode  String? // BELOW_THRESHOLD | PROGRAM_OFF | SOURCE_OFF | SELF_REFERRAL | DAILY_CAP | MONTHLY_CAP | REFERRAL_CAP
+  reason      String?  @db.NVarChar(500)
+  bidsGranted Int      @default(0)
+
+  // The rule as it stood when applied, so editing it later never rewrites why
+  // an old event earned what it did.
+  ruleId       String?
+  rule         EarningRule? @relation(fields: [ruleId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  ruleSnapshot String?      @db.NVarChar(Max)
+
+  // A deposit the bank reversed: unspent bids from it are taken back, bids
+  // already played stand.
+  reversedAt  DateTime?
+  reversalRef String?   @db.NVarChar(128)
+  bidsRevoked Int       @default(0)
+
+  payload   String?  @db.NVarChar(Max) // the request as received, credentials stripped
+  ipAddress String?
+  createdAt DateTime @default(now())
+
+  grants EarnedBidGrant[]
+
+  @@index([phoneNumber, createdAt])
+  @@index([source, status])
+  @@index([externalRef])
+  @@index([refereePhone])
+  @@index([createdAt])
+  @@index([ruleId])
+}
+
+// A batch of free bids in one customer's wallet: what one event, or one manual
+// adjustment, put there. The wallet is keyed by phone number rather than by
+// bidder, so bids earned before someone first opens GuessLow are waiting for
+// them when they do.
+//
+// Spent like BidCredit — a conditional `remaining > 0` decrement — so two bids
+// racing for the last free bid can never both have it. Each batch carries the
+// expiry it was granted with, and the batch closest to expiring is spent first.
+model EarnedBidGrant {
+  id          String @id @default(cuid())
+  phoneNumber String
+  source      String // DEPOSIT | REFERRAL | MANUAL | RETURNED
+  status      String @default("ACTIVE") // ACTIVE | REVOKED
+
+  granted   Int
+  consumed  Int @default(0)
+  remaining Int
+  revoked   Int @default(0) // taken back by a reversal or an operator
+
+  // Null never expires. Fixed at grant time from `earned.validityDays`, so
+  // changing the setting never shortens bids a customer already holds.
+  expiresAt DateTime?
+
+  eventId String?
+  event   EarningEvent? @relation(fields: [eventId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  ruleId  String?
+  rule    EarningRule?  @relation(fields: [ruleId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+
+  // Manual adjustments: why, and who.
+  note        String? @db.NVarChar(500)
+  createdById String?
+  createdBy   User?   @relation("EarnedGrantCreatedBy", fields: [createdById], references: [id], onDelete: NoAction, onUpdate: NoAction)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  bids Bid[]
+
+  @@index([phoneNumber, status])
+  @@index([eventId])
+  @@index([ruleId])
+  @@index([createdById])
+  @@index([expiresAt])
 }
 
 // Ranked snapshot of the unique bids, written once at settlement.

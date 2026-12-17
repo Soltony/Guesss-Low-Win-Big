@@ -56,6 +56,17 @@ export const BIDDER_BID_SEGMENTS = [
 ] as const;
 export type BidderBidSegment = (typeof BIDDER_BID_SEGMENTS)[number]['value'];
 
+// How a bid on an auction is paid for. PAID charges the bid service fee
+// through the super-app wallet; EARNED charges nothing and spends one of the
+// bidder's earned free bids instead — see src/lib/earned-bids.ts.
+export const AUCTION_TYPES = ['PAID', 'EARNED'] as const;
+export type AuctionType = (typeof AUCTION_TYPES)[number];
+
+export const AUCTION_TYPE_LABELS: Record<AuctionType, string> = {
+  PAID: 'Paid — bid service fee',
+  EARNED: 'Earned — free bids only',
+};
+
 // Who an auction admits. RESTRICTED admits only the phone numbers on the
 // auction's uploaded participant list — see src/lib/eligibility.ts.
 export const ELIGIBILITY_MODES = ['OPEN', 'RESTRICTED'] as const;
@@ -189,6 +200,8 @@ export interface MyBidView {
   feeAmount: number;
   /** Paid for in an earlier round of this auction, so no fee was charged again. */
   carriedOver: boolean;
+  /** Paid for with one of the bidder's earned free bids. */
+  earned: boolean;
   status: BidStatus;
   createdAt: string;
   sequence: number;

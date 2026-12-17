@@ -2,7 +2,7 @@
 
 import { useRouter, useSearchParams } from 'next/navigation';
 import { useState } from 'react';
-import { Gavel, Search, X } from 'lucide-react';
+import { Gavel, Gift, Search, X } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { AuctionCard } from './auction-card';
 import { EmptyState } from './section-heading';
@@ -32,6 +32,8 @@ export function AuctionsBrowser({
   favorites,
   activeCategory,
   activeStatus,
+  activeType = '',
+  showEarnedFilter = false,
   query,
   connected = false,
   bidCounts = {},
@@ -44,6 +46,10 @@ export function AuctionsBrowser({
   favorites: string[];
   activeCategory: string;
   activeStatus: string;
+  /** 'EARNED' while only earned auctions are listed. */
+  activeType?: string;
+  /** Earned auctions exist to filter down to. */
+  showEarnedFilter?: boolean;
   query: string;
   /** A bidder session exists, so cards can open their inline bid form. */
   connected?: boolean;
@@ -132,20 +138,40 @@ export function AuctionsBrowser({
         ))}
       </div>
 
-      {categories.length > 0 && (
+      {(categories.length > 0 || showEarnedFilter) && (
         <div className="no-scrollbar flex gap-2 overflow-x-auto px-4 py-3">
-          <button
-            type="button"
-            onClick={() => navigate({ category: undefined })}
-            className={cn(
-              'shrink-0 rounded-full border px-3 py-1 text-xs font-medium transition-colors',
-              !activeCategory
-                ? 'border-foreground/25 bg-card text-foreground'
-                : 'border-border bg-card/60 text-muted-foreground hover:text-foreground'
-            )}
-          >
-            {t('common.all')}
-          </button>
+          {showEarnedFilter && (
+            /* A toggle, not a category: it narrows whichever category and
+               status are chosen to the auctions played with free bids. */
+            <button
+              type="button"
+              onClick={() => navigate({ type: activeType === 'EARNED' ? undefined : 'EARNED' })}
+              aria-pressed={activeType === 'EARNED'}
+              className={cn(
+                'inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full border px-3 py-1 text-xs font-semibold transition-colors',
+                activeType === 'EARNED'
+                  ? 'border-primary bg-primary text-primary-foreground'
+                  : 'border-primary/40 bg-primary/10 text-primary hover:bg-primary/15'
+              )}
+            >
+              <Gift className="h-3 w-3" />
+              {t('earned.badge')}
+            </button>
+          )}
+          {categories.length > 0 && (
+            <button
+              type="button"
+              onClick={() => navigate({ category: undefined })}
+              className={cn(
+                'shrink-0 rounded-full border px-3 py-1 text-xs font-medium transition-colors',
+                !activeCategory
+                  ? 'border-foreground/25 bg-card text-foreground'
+                  : 'border-border bg-card/60 text-muted-foreground hover:text-foreground'
+              )}
+            >
+              {t('common.all')}
+            </button>
+          )}
           {categories.map((category) => (
             <button
               key={category.id}

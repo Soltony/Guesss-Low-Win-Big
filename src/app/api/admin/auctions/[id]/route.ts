@@ -6,7 +6,13 @@ import { diffFields } from '@/lib/approvals';
 import { REAUCTION_FIELDS, parseReauctionConfig } from '@/lib/reauction';
 import { participantCount } from '@/lib/eligibility';
 import { auctionHasBids } from '@/lib/auction-engine';
-import { ELIGIBILITY_MODES, type EligibilityMode } from '@/lib/types';
+import { sameEditableValue } from '@/lib/auction-edit';
+import {
+  AUCTION_TYPES,
+  ELIGIBILITY_MODES,
+  type AuctionType,
+  type EligibilityMode,
+} from '@/lib/types';
 import { round2, toNum } from '@/lib/format';
 
 export const dynamic = 'force-dynamic';
@@ -31,6 +37,7 @@ export async function GET(
 
   return NextResponse.json({
     ...auction,
+    auctionType: auction.auctionType,
     bidFee: toNum(auction.bidFee),
     minBidAmount: toNum(auction.minBidAmount),
     maxBidAmount: toNum(auction.maxBidAmount),
@@ -41,6 +48,7 @@ export async function GET(
 /** Editable fields. Economics are locked once bidding has started. */
 const EDITABLE_ALWAYS = ['title', 'titleAm', 'subtitle', 'featured', 'displayOrder', 'termsId'];
 const EDITABLE_BEFORE_BIDS = [
+  'auctionType',
   'bidFee',
   'minBidAmount',
   'maxBidAmount',
@@ -113,8 +121,46 @@ export async function PATCH(
             : String(body[field]);
   }
 
+  // How bids are paid for. A re-auction round keeps its chain's type: the bids
+  // carried into it were paid for one way, and must be spent the same way.
+  const auctionType =
+    body.auctionType === undefined ? auction.auctionType : String(body.auctionType);
+  if (!AUCTION_TYPES.includes(auctionType as AuctionType)) {
+    return jsonError(`Auction type must be one of: ${AUCTION_TYPES.join(', ')}.`, 400);
+  }
+  if (auctionType !== auction.auctionType && auction.reauctionRound > 0) {
+    return jsonError(
+      'A re-auction round keeps the type of the auction it re-runs — the bids carried into it were paid for that way.',
+      409
+    );
+  }
+  // An earned auction never charges a fee, whatever the form carried.
+  const submitted: Record<string, any> = { ...body, auctionType };
+  if (auctionType === 'EARNED') submitted.bidFee = 0;
+
   for (const field of EDITABLE_BEFORE_BIDS) {
-    if (body[field] === undefined) continue;
+    if (submitted[field] === undefined) continue;
+
+    let next: unknown;
+    if (field === 'startAt' || field === 'endAt') {
+      const date = new Date(submitted[field]);
+      if (Number.isNaN(date.getTime())) return jsonError(`${field} must be a valid date.`, 400);
+      next = date;
+    } else if (
+      field === 'maxBidsPerUser' ||
+      field === 'maxTotalBids' ||
+      field === 'autoExtendMinutes'
+    ) {
+      next = Math.max(0, Math.trunc(Number(submitted[field]) || 0));
+    } else if (field === 'itemId' || field === 'auctionType') {
+      next = String(submitted[field]);
+    } else {
+      next = round2(Number(submitted[field]));
+    }
+
+    // The form sends every field back, touched or not; only a real change is
+    // held to the lock below.
+    if (sameEditableValue((auction as any)[field], next)) continue;
 
     // Changing the money rules mid-auction would retroactively invalidate bids
     // that were already paid for under the old terms.
@@ -127,23 +173,13 @@ export async function PATCH(
 
     previous[field] = (auction as any)[field];
 
-    if (field === 'startAt' || field === 'endAt') {
-      const date = new Date(body[field]);
-      if (Number.isNaN(date.getTime())) return jsonError(`${field} must be a valid date.`, 400);
-      data[field] = date;
-    } else if (
-      field === 'maxBidsPerUser' ||
-      field === 'maxTotalBids' ||
-      field === 'autoExtendMinutes'
-    ) {
-      data[field] = Math.max(0, Math.trunc(Number(body[field]) || 0));
-    } else if (field === 'itemId') {
-      const item = await prisma.item.findUnique({ where: { id: String(body[field]) } });
+    if (field === 'itemId') {
+      const item = await prisma.item.findUnique({ where: { id: String(next) } });
       if (!item) return jsonError('The selected item does not exist.', 404);
       data.itemId = item.id;
       data.categoryId = item.categoryId;
     } else {
-      data[field] = round2(Number(body[field]));
+      data[field] = next;
     }
   }
 
@@ -160,7 +196,10 @@ export async function PATCH(
     }
   }
 
-  if (Object.keys(data).length === 0) return jsonError('Nothing to update.', 400);
+  // A save that changes nothing is not an error: the form sends everything
+  // back, and an operator who opens an auction and presses Save is told so
+  // rather than shown a failure.
+  if (Object.keys(data).length === 0) return NextResponse.json({ id, ok: true, unchanged: true });
 
   const start = (data.startAt as Date) ?? auction.startAt;
   const end = (data.endAt as Date) ?? auction.endAt;

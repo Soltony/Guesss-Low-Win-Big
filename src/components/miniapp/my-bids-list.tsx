@@ -25,6 +25,8 @@ interface Entry {
     feeAmount: number;
     /** Paid for in an earlier round of this auction, so no fee was charged again. */
     carriedOver: boolean;
+    /** Paid for with one of the bidder's earned free bids. */
+    earned: boolean;
     status: string;
     sequence: number;
     createdAt: string;
@@ -156,6 +158,11 @@ export function MyBidsList({ entries, totalSpent }: { entries: Entry[]; totalSpe
                           {bid.carriedOver && (
                             <span className="ml-2 text-[11px] font-semibold text-success">
                               carried over
+                            </span>
+                          )}
+                          {bid.earned && (
+                            <span className="ml-2 text-[11px] font-semibold text-primary">
+                              {t('earned.freeBidTag')}
                             </span>
                           )}
                         </span>

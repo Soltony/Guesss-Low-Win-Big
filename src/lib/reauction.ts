@@ -377,13 +377,15 @@ export async function createReauction(
 
   const [paidPerBidder, participants] = await Promise.all([
     // Carried bids record a zero fee, so counting fee-bearing bids counts each
-    // paid bid exactly once no matter how deep the chain runs.
+    // paid bid exactly once no matter how deep the chain runs. On an EARNED
+    // chain a bid is paid for with an earned free bid instead, and a carried
+    // bid spends no free bid, so the same once-only count holds there.
     prisma.bid.groupBy({
       by: ['bidderId'],
       where: {
         auctionId: { in: previousRoundIds },
         status: 'ACTIVE',
-        feeAmount: { gt: 0 },
+        OR: [{ feeAmount: { gt: 0 } }, { earnedGrantId: { not: null } }],
       },
       _count: { _all: true },
     }),
@@ -408,6 +410,9 @@ export async function createReauction(
         itemId: parent.itemId,
         categoryId: parent.categoryId,
 
+        // An earned auction re-runs as an earned auction: the free bids carried
+        // forward below were earned bids, and they must be spent as such.
+        auctionType: parent.auctionType,
         bidFee: parent.bidFee,
         minBidAmount: parent.minBidAmount,
         maxBidAmount: parent.maxBidAmount,
@@ -542,6 +547,7 @@ async function notifyReauction(input: {
     code: string;
     title: string;
     currency: string;
+    auctionType: string;
     reauctionAllowPreviousBidders: boolean;
   };
   child: { id: string; code: string; endAt: Date };
@@ -562,14 +568,19 @@ async function notifyReauction(input: {
 
     const fee = input.unitFee.toFixed(2);
     const deadline = input.child.endAt.toLocaleString('en-GB');
+    const earned = input.parent.auctionType === 'EARNED';
     let sent = 0;
 
     for (const bidder of bidders) {
       const carried = input.carryForward ? (input.paidByBidder.get(bidder.id) ?? 0) : 0;
       const result = await notify({
         code: input.parent.reauctionAllowPreviousBidders
-          ? 'AUCTION_REAUCTIONED'
-          : 'REAUCTION_EXCLUDED',
+          ? earned
+            ? 'EARNED_AUCTION_REAUCTIONED'
+            : 'AUCTION_REAUCTIONED'
+          : earned
+            ? 'EARNED_REAUCTION_EXCLUDED'
+            : 'REAUCTION_EXCLUDED',
         recipient: bidder.phoneNumber,
         language: bidder.language === 'am' ? 'am' : 'en',
         bidderId: bidder.id,

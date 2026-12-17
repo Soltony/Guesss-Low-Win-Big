@@ -374,6 +374,7 @@ describe('security headers', () => {
     expect(isPrivatePath('/admin/users')).toBe(true);
     expect(isPrivatePath('/profile')).toBe(true);
     expect(isPrivatePath('/my-bids')).toBe(true);
+    expect(isPrivatePath('/free-bids')).toBe(true);
     expect(isPrivatePath('/auctions')).toBe(false);
   });
 });

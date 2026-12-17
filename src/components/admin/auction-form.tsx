@@ -3,7 +3,7 @@
 import { useMemo, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import Link from 'next/link';
-import { AlertCircle, Info, Loader2, Lock } from 'lucide-react';
+import { AlertCircle, Gift, Info, Loader2, Lock, Wallet } from 'lucide-react';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
@@ -53,6 +53,8 @@ export interface AuctionDefaults {
 
 export interface AuctionFormValues {
   id?: string;
+  /** PAID charges the bid service fee; EARNED spends one earned free bid per bid. */
+  auctionType: 'PAID' | 'EARNED';
   itemId: string;
   title: string;
   titleAm: string;
@@ -91,6 +93,7 @@ export function AuctionForm({
   defaults,
   initial,
   economicsLocked = false,
+  typeLocked = false,
 }: {
   mode: 'create' | 'edit';
   items: ItemOption[];
@@ -100,6 +103,8 @@ export function AuctionForm({
   defaults: AuctionDefaults;
   initial?: Partial<AuctionFormValues>;
   economicsLocked?: boolean;
+  /** A re-auction round keeps its chain's type, bids or not. */
+  typeLocked?: boolean;
 }) {
   const router = useRouter();
   const { toast } = useToast();
@@ -117,6 +122,7 @@ export function AuctionForm({
 
   const now = new Date();
   const [form, setForm] = useState<AuctionFormValues>({
+    auctionType: initial?.auctionType ?? 'PAID',
     itemId: initial?.itemId ?? '',
     title: initial?.title ?? '',
     titleAm: initial?.titleAm ?? '',
@@ -149,6 +155,7 @@ export function AuctionForm({
   });
 
   const selectedItem = items.find((item) => item.id === form.itemId);
+  const earned = form.auctionType === 'EARNED';
 
   // How many distinct amounts the bid range allows — a small pool makes
   // duplicates near-certain and the "unique" mechanic collapses.
@@ -171,6 +178,8 @@ export function AuctionForm({
 
     const payload = {
       ...form,
+      // Never charged on an earned auction; the server enforces it too.
+      bidFee: form.auctionType === 'EARNED' ? 0 : form.bidFee,
       startAt: new Date(form.startAt).toISOString(),
       endAt: new Date(form.endAt).toISOString(),
       termsId: form.termsId || null,
@@ -302,6 +311,70 @@ export function AuctionForm({
 
         <Card>
           <CardHeader>
+            <CardTitle>Auction type</CardTitle>
+            <CardDescription>
+              {typeLocked
+                ? 'A re-auction round keeps the type of the auction it re-runs.'
+                : economicsLocked
+                  ? 'Locked because bids have already been placed.'
+                  : 'How each bid is paid for. This cannot change once bidding starts.'}
+            </CardDescription>
+          </CardHeader>
+          <CardContent>
+            <div role="radiogroup" aria-label="Auction type" className="grid gap-3 sm:grid-cols-2">
+              {(
+                [
+                  {
+                    value: 'PAID',
+                    icon: Wallet,
+                    title: 'Paid auction',
+                    text: `Each bid is charged the bid service fee from the bidder’s wallet.`,
+                  },
+                  {
+                    value: 'EARNED',
+                    icon: Gift,
+                    title: 'Earned auction',
+                    text: 'No fee. Each bid spends one free bid the bidder earned by depositing from another bank or referring a friend.',
+                  },
+                ] as const
+              ).map((option) => {
+                const selected = form.auctionType === option.value;
+                const Icon = option.icon;
+                return (
+                  <button
+                    key={option.value}
+                    type="button"
+                    role="radio"
+                    aria-checked={selected}
+                    disabled={economicsLocked || typeLocked}
+                    onClick={() => setField('auctionType', option.value)}
+                    className={`rounded-xl border p-3 text-left transition disabled:cursor-not-allowed disabled:opacity-60 ${
+                      selected ? 'border-primary bg-primary/5 ring-1 ring-primary' : 'border-border hover:bg-secondary/40'
+                    }`}
+                  >
+                    <span className="flex items-center gap-2 text-sm font-semibold">
+                      <Icon className="h-4 w-4" />
+                      {option.title}
+                    </span>
+                    <span className="mt-1 block text-xs text-muted-foreground">{option.text}</span>
+                  </button>
+                );
+              })}
+            </div>
+            {earned && (
+              <p className="mt-3 text-xs text-muted-foreground">
+                What a deposit or a referral is worth is set under{' '}
+                <Link href="/admin/earned-bids?tab=rules" className="underline">
+                  Earned Bids → Earning rules
+                </Link>
+                . The per-bidder limit below still applies.
+              </p>
+            )}
+          </CardContent>
+        </Card>
+
+        <Card>
+          <CardHeader>
             <CardTitle>Bidding rules</CardTitle>
             <CardDescription>
               {economicsLocked
@@ -310,19 +383,28 @@ export function AuctionForm({
             </CardDescription>
           </CardHeader>
           <CardContent className="grid gap-4 sm:grid-cols-2">
-            <div className="space-y-1.5">
-              <Label htmlFor="bidFee">Bid service fee ({defaults.currency})</Label>
-              <Input
-                id="bidFee"
-                type="number"
-                step="0.01"
-                min="0"
-                required
-                disabled={economicsLocked}
-                value={form.bidFee}
-                onChange={(event) => setField('bidFee', Number(event.target.value))}
-              />
-            </div>
+            {earned ? (
+              <div className="space-y-1.5">
+                <Label>Bid service fee</Label>
+                <p className="flex h-10 items-center rounded-md border border-dashed border-border px-3 text-sm text-muted-foreground">
+                  None — one earned free bid per bid
+                </p>
+              </div>
+            ) : (
+              <div className="space-y-1.5">
+                <Label htmlFor="bidFee">Bid service fee ({defaults.currency})</Label>
+                <Input
+                  id="bidFee"
+                  type="number"
+                  step="0.01"
+                  min="0"
+                  required
+                  disabled={economicsLocked}
+                  value={form.bidFee}
+                  onChange={(event) => setField('bidFee', Number(event.target.value))}
+                />
+              </div>
+            )}
 
             <div className="space-y-1.5">
               <Label htmlFor="maxBidsPerUser">Max bids per bidder</Label>
@@ -420,8 +502,8 @@ export function AuctionForm({
             <CardTitle>Re-auction</CardTitle>
             <CardDescription>
               What happens when this auction closes without a valid winner. Every round inherits
-              these rules, and bids a bidder already paid for carry into the next round free of
-              charge.
+              these rules, and {earned ? 'free bids a bidder already played' : 'bids a bidder already paid for'}{' '}
+              carry into the next round free of charge.
             </CardDescription>
           </CardHeader>
           <CardContent className="space-y-4">
@@ -729,9 +811,11 @@ export function AuctionForm({
                 <div className="flex justify-between">
                   <span className="text-muted-foreground">Break-even bids</span>
                   <span className="font-semibold tabular-nums">
-                    {form.bidFee > 0
-                      ? Math.ceil(selectedItem.retailPrice / form.bidFee).toLocaleString()
-                      : '—'}
+                    {earned
+                      ? 'n/a — no fee'
+                      : form.bidFee > 0
+                        ? Math.ceil(selectedItem.retailPrice / form.bidFee).toLocaleString()
+                        : '—'}
                   </span>
                 </div>
               </>

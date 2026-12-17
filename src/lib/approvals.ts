@@ -2,6 +2,16 @@ import prisma from './prisma';
 import { getSettings, setSetting } from './settings';
 import { createAuditLog } from './audit-log';
 import { settleAuction } from './auction-engine';
+import {
+  applyAdjustment,
+  createEarningRule,
+  deleteEarningRule,
+  parseAdjustment,
+  returnEarnedBidsForAuction,
+  reverseDeposit,
+  updateEarningRule,
+} from './earned-bids';
+import { parseRuleInput } from './earned-rules';
 import type { PendingChangeAction, SessionUser } from './types';
 
 /**
@@ -40,10 +50,11 @@ export function diffFields(
   return changed;
 }
 
-export async function requiresApproval(kind: 'publish' | 'settings' | 'settlement') {
+export async function requiresApproval(kind: 'publish' | 'settings' | 'settlement' | 'earned') {
   const settings = await getSettings();
   if (kind === 'publish') return Boolean(settings['security.requireApprovalForPublish']);
   if (kind === 'settings') return Boolean(settings['security.requireApprovalForSettings']);
+  if (kind === 'earned') return Boolean(settings['security.requireApprovalForEarnedBids']);
   return Boolean(settings['security.requireApprovalForSettlement']);
 }
 
@@ -150,12 +161,54 @@ async function applyChange(
     entityId: string | null;
     action: string;
     payload: string;
+    createdById: string;
   },
   user: SessionUser
 ): Promise<boolean> {
   const payload = JSON.parse(change.payload || '{}');
+  const approver = { id: user.id, name: user.fullName };
+  const ref = { changeId: change.id, requestedById: change.createdById };
 
   switch (change.entityType) {
+    // Earned bids. Every payload is validated again here rather than trusted
+    // from the request: the rules may have moved on while it waited.
+    case 'EarningRule': {
+      if (change.action === 'DELETE') {
+        if (!change.entityId) throw new Error('Change is missing its rule reference.');
+        await deleteEarningRule(change.entityId, approver, ref);
+        return true;
+      }
+      const parsed = parseRuleInput(payload);
+      if ('error' in parsed) throw new Error(parsed.error);
+      if (change.action === 'CREATE') {
+        await createEarningRule(parsed.rule, approver, ref);
+        return true;
+      }
+      if (!change.entityId) throw new Error('Change is missing its rule reference.');
+      await updateEarningRule(change.entityId, parsed.rule, approver, ref);
+      return true;
+    }
+
+    case 'EarnedBidWallet': {
+      await applyAdjustment(parseAdjustment(payload), approver, ref);
+      return true;
+    }
+
+    case 'EarningEvent': {
+      if (change.action !== 'CANCEL') {
+        throw new Error(`Unsupported earning event change action: ${change.action}`);
+      }
+      await reverseDeposit(
+        {
+          transactionRef: String(payload.transactionRef ?? ''),
+          reversalRef: null,
+          reason: payload.reason ? String(payload.reason) : null,
+        },
+        { id: user.id, name: user.fullName, type: 'ADMIN' }
+      );
+      return true;
+    }
+
     case 'Auction': {
       if (!change.entityId) throw new Error('Change is missing its auction reference.');
 
@@ -171,10 +224,14 @@ async function applyChange(
       }
 
       if (change.action === 'CANCEL') {
-        await prisma.auction.update({
+        const cancelled = await prisma.auction.update({
           where: { id: change.entityId },
           data: { status: 'CANCELLED', cancelledReason: payload.reason ?? 'Cancelled by admin' },
+          select: { auctionType: true },
         });
+        if (cancelled.auctionType === 'EARNED') {
+          await returnEarnedBidsForAuction(change.entityId, { id: user.id, name: user.fullName });
+        }
         return true;
       }
 

@@ -147,6 +147,11 @@ export default async function AdminAuctionDetail({
         description={`${auction.category.name} · ${auction.item.name}`}
         actions={
           <>
+            {auction.auctionType === 'EARNED' && (
+              <span className="rounded-full bg-primary/10 px-2.5 py-0.5 text-xs font-semibold text-primary">
+                Earned auction
+              </span>
+            )}
             <StatusBadge status={auction.status} />
             <Button asChild variant="outline" size="sm">
               <Link href={`/auctions/${auction.code}`} target="_blank">
@@ -554,7 +559,12 @@ export default async function AdminAuctionDetail({
                 ['Auction code', auction.code],
                 ['Item', auction.item.name],
                 ['Category', auction.category.name],
-                ['Bid fee', `${toNum(auction.bidFee).toFixed(2)} ${currency}`],
+                [
+                  'Bid fee',
+                  auction.auctionType === 'EARNED'
+                    ? 'None — earned auction, one free bid per bid'
+                    : `${toNum(auction.bidFee).toFixed(2)} ${currency}`,
+                ],
                 [
                   'Who may bid',
                   isRestricted(auction)

@@ -138,7 +138,7 @@ export function applySecurityHeaders(headers: Headers, csp: string, nonce: strin
 export function isPrivatePath(path: string): boolean {
   if (path.startsWith('/api/')) return true;
   if (path.startsWith('/admin')) return true;
-  return path === '/my-bids' || path === '/wins' || path === '/profile';
+  return path === '/my-bids' || path === '/wins' || path === '/profile' || path === '/free-bids';
 }
 
 export const NO_STORE = 'no-store, no-cache, must-revalidate, private';
