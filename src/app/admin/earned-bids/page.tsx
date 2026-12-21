@@ -115,7 +115,7 @@ export default async function EarnedBidsPage({
       </StatGrid>
 
       <div className="mt-6">
-        <EarnedTabs tabs={tabs} active={params.tab ?? ''} panels={panels} />
+        <EarnedTabs tabs={tabs} panels={panels} />
       </div>
     </>
   );

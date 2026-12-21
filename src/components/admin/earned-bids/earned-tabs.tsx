@@ -1,5 +1,6 @@
 'use client';
 
+import { useSearchParams } from 'next/navigation';
 import { Gift, PlugZap, ScrollText, Wallet } from 'lucide-react';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import type { TabPermission } from '@/lib/permissions';
@@ -13,18 +14,22 @@ const TAB_ICONS: Record<string, typeof Gift> = {
 
 /**
  * The Earned Bids tabs. The panels are rendered on the server and handed in;
- * this only switches between them, and keeps the open tab in the address so a
- * reload, a filter submit or a link from Approvals lands on the same one.
+ * this only switches between them. The open tab lives in the address and is
+ * read from it on every render, not just the first: a link that changes it
+ * (the customer's number in Partner events opens their wallet) is a client-side
+ * navigation that keeps this component mounted, so a tab chosen once at mount
+ * would stay put while the URL moved on. Choosing a tab rewrites the address
+ * with replaceState, which Next.js feeds back through useSearchParams.
  */
 export function EarnedTabs({
   tabs,
-  active,
   panels,
 }: {
   tabs: TabPermission[];
-  active: string;
   panels: Record<string, React.ReactNode>;
 }) {
+  const searchParams = useSearchParams();
+
   if (tabs.length === 0) {
     return (
       <div className="rounded-xl border border-dashed border-border p-10 text-center text-sm text-muted-foreground">
@@ -34,9 +39,10 @@ export function EarnedTabs({
     );
   }
 
-  const initial = tabs.some((tab) => tab.tab === active) ? active : tabs[0].tab;
+  const requested = searchParams.get('tab');
+  const current = tabs.some((tab) => tab.tab === requested) ? requested! : tabs[0].tab;
 
-  const remember = (value: string) => {
+  const select = (value: string) => {
     const url = new URL(window.location.href);
     url.searchParams.set('tab', value);
     // Filters belong to the tab they were set on.
@@ -45,7 +51,7 @@ export function EarnedTabs({
   };
 
   return (
-    <Tabs defaultValue={initial} onValueChange={remember}>
+    <Tabs value={current} onValueChange={select}>
       <TabsList className="flex-wrap">
         {tabs.map((tab) => {
           const Icon = TAB_ICONS[tab.tab];
