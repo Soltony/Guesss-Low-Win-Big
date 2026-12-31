@@ -1,9 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import {
   isValidParticipantPhone,
+  listTurnsAway,
   parseDelimitedText,
   parseParticipantText,
   withoutExisting,
+  wouldMixLists,
 } from './eligibility-list';
 
 describe('isValidParticipantPhone', () => {
@@ -124,6 +126,51 @@ describe('withoutExisting', () => {
 
     expect(skipped).toBe(1);
     expect(fresh.map((entry) => entry.phoneNumber)).toEqual(['251911223344']);
+  });
+});
+
+describe('listTurnsAway', () => {
+  it('turns nobody away from an open auction, listed or not', () => {
+    expect(listTurnsAway('OPEN', true)).toBe(false);
+    expect(listTurnsAway('OPEN', false)).toBe(false);
+  });
+
+  it('turns away whoever is missing from an invited list', () => {
+    expect(listTurnsAway('RESTRICTED', true)).toBe(false);
+    expect(listTurnsAway('RESTRICTED', false)).toBe(true);
+  });
+
+  it('turns away whoever is on a blocked list, and nobody else', () => {
+    expect(listTurnsAway('EXCLUDED', true)).toBe(true);
+    expect(listTurnsAway('EXCLUDED', false)).toBe(false);
+  });
+});
+
+describe('wouldMixLists', () => {
+  const append = { existing: 5, importMode: 'append' as const };
+
+  it('allows adding to a list of the same kind', () => {
+    expect(wouldMixLists({ ...append, current: 'RESTRICTED', target: 'RESTRICTED' })).toBe(false);
+    expect(wouldMixLists({ ...append, current: 'EXCLUDED', target: 'EXCLUDED' })).toBe(false);
+  });
+
+  it('refuses to add blocked numbers to invited ones, and the reverse', () => {
+    expect(wouldMixLists({ ...append, current: 'RESTRICTED', target: 'EXCLUDED' })).toBe(true);
+    expect(wouldMixLists({ ...append, current: 'EXCLUDED', target: 'RESTRICTED' })).toBe(true);
+  });
+
+  it('refuses to add to numbers an open auction still holds from an earlier list', () => {
+    expect(wouldMixLists({ ...append, current: 'OPEN', target: 'RESTRICTED' })).toBe(true);
+    expect(wouldMixLists({ ...append, current: 'OPEN', target: 'EXCLUDED' })).toBe(true);
+  });
+
+  it('allows anything onto an empty list, or as a replacement', () => {
+    expect(
+      wouldMixLists({ existing: 0, importMode: 'append', current: 'RESTRICTED', target: 'EXCLUDED' })
+    ).toBe(false);
+    expect(
+      wouldMixLists({ existing: 5, importMode: 'replace', current: 'RESTRICTED', target: 'EXCLUDED' })
+    ).toBe(false);
   });
 });
 

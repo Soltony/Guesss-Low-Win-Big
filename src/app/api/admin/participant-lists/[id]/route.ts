@@ -3,8 +3,10 @@ import prisma from '@/lib/prisma';
 import { isGuardFailure, jsonError, parsePaging, readJsonBody, requirePermission } from '@/lib/api';
 import {
   cleanDescription,
+  cleanListMode,
   cleanName,
   deleteList,
+  listModeOf,
   ParticipantListError,
   updateList,
 } from '@/lib/participant-lists';
@@ -17,7 +19,7 @@ export const runtime = 'nodejs';
  * One saved participant list.
  *
  * GET    — page through its numbers, or export them with `?format=csv`
- * PATCH  — rename, re-describe, archive or restore
+ * PATCH  — rename, re-describe, switch kind while unused, archive or restore
  * DELETE — remove it, leaving every auction built from it untouched
  */
 export async function GET(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
@@ -27,7 +29,14 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ id: 
   const { id } = await params;
   const list = await prisma.participantList.findUnique({
     where: { id },
-    select: { id: true, name: true, description: true, active: true, updatedAt: true },
+    select: {
+      id: true,
+      name: true,
+      description: true,
+      eligibilityMode: true,
+      active: true,
+      updatedAt: true,
+    },
   });
   if (!list) return jsonError('List not found', 404);
 
@@ -95,6 +104,7 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ id: 
       id: list.id,
       name: list.name,
       description: list.description ?? '',
+      eligibilityMode: listModeOf(list),
       active: list.active,
       updatedAt: list.updatedAt.toISOString(),
     },
@@ -132,6 +142,9 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
       ...(body.name !== undefined ? { name: cleanName(body.name) } : {}),
       ...(body.description !== undefined
         ? { description: cleanDescription(body.description) }
+        : {}),
+      ...(body.eligibilityMode !== undefined
+        ? { eligibilityMode: cleanListMode(body.eligibilityMode) }
         : {}),
       ...(body.active !== undefined ? { active: Boolean(body.active) } : {}),
       actor: { id: user.id, fullName: user.fullName },

@@ -264,8 +264,9 @@ model Auction {
 
   // Who may take part at all. OPEN admits any bidder; RESTRICTED admits only
   // the phone numbers on this auction's participant list, whoever else finds
-  // the page. See src/lib/eligibility.ts.
-  eligibilityMode String @default("OPEN") // OPEN | RESTRICTED
+  // the page; EXCLUDED is the reverse, admitting everyone except the numbers on
+  // that list. See src/lib/eligibility.ts.
+  eligibilityMode String @default("OPEN") // OPEN | RESTRICTED | EXCLUDED
 
   featured     Boolean @default(false)
   displayOrder Int     @default(0)
@@ -357,6 +358,11 @@ model ParticipantList {
   id          String  @id @default(cuid())
   name        String
   description String?
+  // What the list is for, as the mode it puts an auction in when attached:
+  // RESTRICTED invites the people on it, EXCLUDED blocks them. Fixed once an
+  // auction uses the list, so a re-sync can never turn invitees into blocked
+  // bidders or the other way round.
+  eligibilityMode String @default("RESTRICTED") // RESTRICTED | EXCLUDED
   // An archived list stays attached to the auctions that already used it, but
   // is no longer offered when setting up a new one.
   active      Boolean @default(true)
@@ -389,7 +395,9 @@ model ParticipantListEntry {
   @@index([phoneNumber])
 }
 
-// One approved participant on a RESTRICTED auction.
+// One phone number on an auction's list: somebody invited to a RESTRICTED
+// auction, or somebody blocked from an EXCLUDED one. The auction's
+// `eligibilityMode` says which, and it applies to the whole list.
 //
 // Keyed by phone number rather than by bidder, so an operator can upload the
 // list before the people on it have ever opened the mini-app — a Bidder row

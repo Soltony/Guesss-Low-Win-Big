@@ -6,7 +6,13 @@ import { getSettings } from '@/lib/settings';
 import { parseReauctionConfig, reauctionDefaults } from '@/lib/reauction';
 import { round2, toNum } from '@/lib/format';
 import { applyListToAuction, ParticipantListError } from '@/lib/participant-lists';
-import { AUCTION_TYPES, type AuctionType } from '@/lib/types';
+import {
+  AUCTION_TYPES,
+  ELIGIBILITY_MODES,
+  type AuctionType,
+  type EligibilityMode,
+  type ListMode,
+} from '@/lib/types';
 
 export const dynamic = 'force-dynamic';
 
@@ -119,6 +125,15 @@ export async function POST(req: NextRequest) {
     return jsonError(`Auction type must be one of: ${AUCTION_TYPES.join(', ')}.`, 400);
   }
 
+  // Stored on the draft even before there is a list to go with it: publishing is
+  // refused while that list is empty, so a draft meant to invite or block people
+  // cannot go live open to everyone because the upload was forgotten.
+  const eligibilityMode =
+    body.eligibilityMode === undefined ? 'OPEN' : String(body.eligibilityMode);
+  if (!ELIGIBILITY_MODES.includes(eligibilityMode as EligibilityMode)) {
+    return jsonError(`Participation mode must be one of: ${ELIGIBILITY_MODES.join(', ')}.`, 400);
+  }
+
   // An earned auction never charges a fee — each bid spends an earned free bid
   // instead — so whatever fee the form carried is not stored.
   const bidFee =
@@ -185,6 +200,7 @@ export async function POST(req: NextRequest) {
       featured: Boolean(body.featured),
       displayOrder: Math.trunc(Number(body.displayOrder) || 0),
       termsId: body.termsId ? String(body.termsId) : undefined,
+      eligibilityMode,
       status: 'DRAFT',
       createdById: user.id,
     },
@@ -205,16 +221,17 @@ export async function POST(req: NextRequest) {
       maxBidAmount,
       maxBidsPerUser,
       maxTotalBids,
+      eligibilityMode,
       ...reauction.config,
     },
   });
 
   // A saved participant list picked on the form is applied now, so an operator
-  // who wanted an invited-only auction gets one in a single save rather than
-  // being sent off to a second page to upload the same numbers again. A failure
+  // who wanted some people invited or blocked gets that in a single save rather
+  // than being sent off to a second page to upload the same numbers again. A failure
   // here is reported but does not undo the auction: the draft is real and its
   // list can still be attached by hand.
-  let participants: { listName: string; total: number } | undefined;
+  let participants: { listName: string; total: number; eligibilityMode: ListMode } | undefined;
   let participantsError: string | undefined;
 
   if (body.participantListId) {
@@ -225,11 +242,11 @@ export async function POST(req: NextRequest) {
         mode: 'replace',
         actor: { id: user.id, fullName: user.fullName },
       });
-      await prisma.auction.update({
-        where: { id: auction.id },
-        data: { eligibilityMode: 'RESTRICTED' },
-      });
-      participants = { listName: applied.listName, total: applied.total };
+      participants = {
+        listName: applied.listName,
+        total: applied.total,
+        eligibilityMode: applied.eligibilityMode,
+      };
     } catch (error) {
       if (error instanceof ParticipantListError) participantsError = error.message;
       else throw error;

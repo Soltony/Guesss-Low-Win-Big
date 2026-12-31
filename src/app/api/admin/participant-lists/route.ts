@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { isGuardFailure, jsonError, readJsonBody, requirePermission } from '@/lib/api';
 import {
   cleanDescription,
+  cleanListMode,
   cleanName,
   createList,
   importIntoList,
@@ -13,13 +14,14 @@ import {
   isUploadFailure,
   readParticipantUpload,
 } from '@/lib/participant-upload';
+import type { ListMode } from '@/lib/types';
 
 export const dynamic = 'force-dynamic';
 export const runtime = 'nodejs';
 
 /**
- * Saved participant lists — the reusable rosters a restricted auction is built
- * from.
+ * Saved participant lists — the reusable rosters an invited-only auction, or one
+ * that blocks some bidders, is built from.
  *
  * GET  — every list with its counts
  * POST — create one, optionally importing a file in the same request
@@ -47,8 +49,10 @@ export async function POST(req: NextRequest) {
     if (isUploadFailure(upload)) return jsonError(upload.error, upload.status);
 
     let name: string;
+    let eligibilityMode: ListMode;
     try {
       name = cleanName(upload.fields.name);
+      eligibilityMode = cleanListMode(upload.fields.eligibilityMode);
     } catch (error) {
       return toError(error);
     }
@@ -62,6 +66,7 @@ export async function POST(req: NextRequest) {
       const list = await createList({
         name,
         description: cleanDescription(upload.fields.description),
+        eligibilityMode,
         actor,
       });
       const summary = await importIntoList({
@@ -94,6 +99,7 @@ export async function POST(req: NextRequest) {
     const list = await createList({
       name: cleanName(body.name),
       description: cleanDescription(body.description),
+      eligibilityMode: cleanListMode(body.eligibilityMode),
       actor,
     });
     return NextResponse.json({ ok: true, id: list.id, total: 0 });

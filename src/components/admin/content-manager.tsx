@@ -165,7 +165,7 @@ export function ContentManager({
   adsEnabled: boolean;
   adsPerLogin: number;
   terms: TermsRow[];
-  /** Reusable rosters an invited-only auction can be built from. */
+  /** Reusable lists of people an auction can invite or block. */
   participantLists: ParticipantListRow[];
   /** `platform.logoUrl` — '' means the built-in mark is in use. */
   logoUrl: string;

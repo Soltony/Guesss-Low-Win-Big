@@ -1,5 +1,6 @@
 import { isValidEthiopianPhone, normalizePhone } from './format';
 import { containsMarkup } from './plain-text';
+import { isListMode } from './types';
 
 /**
  * Parsing for uploaded participant lists.
@@ -233,6 +234,36 @@ export function rowsToEntries(rows: string[][]): ParsedList {
 /** Convenience wrapper for CSV / TSV / plain-text input. */
 export function parseParticipantText(text: string): ParsedList {
   return rowsToEntries(parseDelimitedText(text));
+}
+
+/**
+ * Whether a list turns one person away, given whether they are on it.
+ *
+ * The single place the two kinds of list are told apart: an invited list turns
+ * away whoever is missing from it, a blocked list whoever is on it.
+ */
+export function listTurnsAway(eligibilityMode: string, listed: boolean): boolean {
+  if (eligibilityMode === 'RESTRICTED') return !listed;
+  if (eligibilityMode === 'EXCLUDED') return listed;
+  return false;
+}
+
+/**
+ * Whether new numbers would be mixed in with numbers that mean something else.
+ *
+ * A list says one thing about everyone on it, so adding blocked numbers to a
+ * set of invited ones would block the people who were invited. An open auction
+ * that still holds numbers counts too: it was switched off with its list kept,
+ * and nothing records which kind that list was.
+ */
+export function wouldMixLists(input: {
+  current: string;
+  target: string;
+  existing: number;
+  importMode: 'replace' | 'append';
+}): boolean {
+  if (input.importMode === 'replace' || input.existing === 0) return false;
+  return !isListMode(input.current) || input.current !== input.target;
 }
 
 /** Merges a fresh parse into an existing set of numbers, for append imports. */

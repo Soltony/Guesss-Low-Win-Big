@@ -68,9 +68,30 @@ export const AUCTION_TYPE_LABELS: Record<AuctionType, string> = {
 };
 
 // Who an auction admits. RESTRICTED admits only the phone numbers on the
-// auction's uploaded participant list — see src/lib/eligibility.ts.
-export const ELIGIBILITY_MODES = ['OPEN', 'RESTRICTED'] as const;
+// auction's uploaded participant list; EXCLUDED admits everyone except them —
+// see src/lib/eligibility.ts.
+export const ELIGIBILITY_MODES = ['OPEN', 'RESTRICTED', 'EXCLUDED'] as const;
 export type EligibilityMode = (typeof ELIGIBILITY_MODES)[number];
+
+// The modes that read a list, which are also the two kinds of list there are.
+export const LIST_MODES = ['RESTRICTED', 'EXCLUDED'] as const;
+export type ListMode = (typeof LIST_MODES)[number];
+
+export const ELIGIBILITY_MODE_LABELS: Record<EligibilityMode, string> = {
+  OPEN: 'Everyone',
+  RESTRICTED: 'Invited participants only',
+  EXCLUDED: 'Everyone except blocked participants',
+};
+
+/** What a list of each kind is called on its own, away from an auction. */
+export const LIST_MODE_LABELS: Record<ListMode, string> = {
+  RESTRICTED: 'Invited list',
+  EXCLUDED: 'Blocked list',
+};
+
+export function isListMode(value: unknown): value is ListMode {
+  return LIST_MODES.includes(value as ListMode);
+}
 
 // What settlement decided about re-running an auction that produced no winner.
 export const REAUCTION_STATES = [

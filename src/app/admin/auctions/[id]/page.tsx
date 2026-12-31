@@ -13,7 +13,8 @@ import { hasPermission } from '@/lib/permissions';
 import { rankUniqueBids } from '@/lib/auction-engine';
 import { touchAuctionLifecycle } from '@/lib/maintenance';
 import { lineageRounds } from '@/lib/reauction';
-import { isRestricted, participantCount, unlistedBidderCount } from '@/lib/eligibility';
+import { eligibilityModeOf, participantCount, turnedAwayBidderCount } from '@/lib/eligibility';
+import { ELIGIBILITY_MODE_LABELS } from '@/lib/types';
 import { tryDecryptBidAmount } from '@/lib/bid-crypto';
 import { ADMIN_VIEWER, formatRevealedAmount, revealBidAmount } from '@/lib/bid-visibility';
 import { maskPhone, toNum } from '@/lib/format';
@@ -62,7 +63,7 @@ export default async function AdminAuctionDetail({
   const canDelete = hasPermission(user, 'auctions', 'delete');
   const canSeeBids = hasPermission(user, 'bids', 'read');
 
-  const [paidFees, recentBids, distribution, rounds, credits, participantTotal, unlisted] =
+  const [paidFees, recentBids, distribution, rounds, credits, participantTotal, turnedAway] =
     await Promise.all([
       prisma.bid.aggregate({
         where: { auctionId: id, status: 'ACTIVE' },
@@ -94,7 +95,7 @@ export default async function AdminAuctionDetail({
         include: { bidder: { select: { phoneNumber: true, fullName: true } } },
       }),
       participantCount(id),
-      unlistedBidderCount(auction),
+      turnedAwayBidderCount(auction),
     ]);
 
   // How this auction would settle right now, reduced to the facts an operator
@@ -123,6 +124,8 @@ export default async function AdminAuctionDetail({
           uniqueAmounts: rankUniqueBids(opened).length,
         }
       : null;
+
+  const eligibilityMode = eligibilityModeOf(auction);
 
   const currency = auction.currency === 'ETB' ? 'Br' : auction.currency;
 
@@ -525,26 +528,31 @@ export default async function AdminAuctionDetail({
 
             <div className="space-y-2 px-4 py-3 text-sm">
               <p className="font-medium">
-                {isRestricted(auction)
-                  ? `Invited participants only — ${participantTotal.toLocaleString()} on the list`
-                  : 'Open to every bidder'}
+                {eligibilityMode === 'OPEN'
+                  ? 'Open to every bidder'
+                  : `${ELIGIBILITY_MODE_LABELS[eligibilityMode]} — ${participantTotal.toLocaleString()} on the list`}
               </p>
               <p className="text-xs text-muted-foreground">
-                {isRestricted(auction)
+                {eligibilityMode === 'RESTRICTED'
                   ? 'Everyone can see this auction, but only the uploaded numbers can place a bid.'
-                  : 'Upload a list of phone numbers to restrict it to invited participants.'}
+                  : eligibilityMode === 'EXCLUDED'
+                    ? 'Everyone can see this auction and bid on it, except the uploaded numbers, which cannot place a bid.'
+                    : 'Upload a list of phone numbers to restrict it to invited participants, or to block some.'}
               </p>
 
-              {isRestricted(auction) && participantTotal === 0 && (
+              {eligibilityMode !== 'OPEN' && participantTotal === 0 && (
                 <p className="rounded-md bg-destructive/10 px-3 py-2 text-xs font-medium text-destructive">
-                  The list is empty, so nobody can bid on this auction.
+                  {eligibilityMode === 'EXCLUDED'
+                    ? 'The list is empty, so nobody is blocked from this auction.'
+                    : 'The list is empty, so nobody can bid on this auction.'}
                 </p>
               )}
 
-              {unlisted > 0 && (
+              {turnedAway > 0 && (
                 <p className="rounded-md bg-destructive/10 px-3 py-2 text-xs font-medium text-destructive">
-                  {unlisted} bidder(s) already bid here but are not on the list — they cannot place
-                  any more.
+                  {eligibilityMode === 'EXCLUDED'
+                    ? `${turnedAway} blocked bidder(s) had already bid here. They cannot place any more, but the bids they placed still count and can win.`
+                    : `${turnedAway} bidder(s) already bid here but are not on the list — they cannot place any more.`}
                 </p>
               )}
             </div>
@@ -567,9 +575,11 @@ export default async function AdminAuctionDetail({
                 ],
                 [
                   'Who may bid',
-                  isRestricted(auction)
+                  eligibilityMode === 'RESTRICTED'
                     ? `Invited only (${participantTotal.toLocaleString()})`
-                    : 'Everyone',
+                    : eligibilityMode === 'EXCLUDED'
+                      ? `Everyone except ${participantTotal.toLocaleString()} blocked`
+                      : 'Everyone',
                 ],
                 ['Max bids / bidder', String(auction.maxBidsPerUser)],
                 [

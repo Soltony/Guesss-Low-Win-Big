@@ -259,6 +259,8 @@ The platform refuses a bid, with a message, when any of these is true:
 - You already used that exact amount on this auction.
 - You are inside the cooldown window since your last bid.
 - The auction is invite-only and your number is not on its participant list.
+- The auction is closed to your number: it is open to everyone except a list of blocked
+  participants, and you are on that list.
 
 ---
 
@@ -545,9 +547,14 @@ title. Re-auction rounds appear as their own rows with the extended code (`199-R
    limit, round duration, start delay, who may take part, and the turnout floor. Every
    round inherits these rules, and bids a bidder already paid for carry into the next
    round free of charge.
-5. **Participation** — leave open, or switch on **Invited participants only** and attach
-   an uploaded list of phone numbers. Everyone still *sees* the auction; only people on
-   the list can bid.
+5. **Participation** — choose who may bid. Everyone still *sees* the auction either way.
+   - **Everyone** — the default.
+   - **Invited participants only** — only the people on the list you attach can bid.
+   - **Everyone except blocked participants** — anyone can bid except the people on the
+     list you attach.
+
+   Pick a saved list, or upload one straight after saving. A draft that needs a list
+   cannot be published until it has one.
 6. **Schedule** — set the start and end times, in your local timezone.
 7. **Placement** (right rail) — mark it **Featured** to put it on the home rail, set the
    display order, and choose which version of the terms & conditions applies.
@@ -580,7 +587,8 @@ deliberate: staff are not exempt from bid confidentiality.
 
 The **Actions** rail offers **Mark as featured**, **Cancel auction** and **Delete
 auction**. An auction that has been public is cancelled, never deleted. **Participation**
-shows whether the auction is open or restricted, with a link to manage the list.
+shows whether the auction is open, invited-only or blocking some participants, with a
+link to manage the list.
 **Details** is the full rule set as configured.
 
 ### A settled auction
@@ -640,13 +648,32 @@ a chain that has.
 
 ![The Eligible participants page showing the saved-list picker, a file drop zone, a paste box, the Who may bid toggle and the expected file format](assets/screens/admin-09-participants.png)
 
-*Eligible participants — three ways to say who may bid on this auction.*
+*Participants — three ways to say who may bid on this auction.*
 
 Reach this from an auction's **Participation** panel via **Manage list →**.
 
-**Option 1 — use a saved list.** Rosters uploaded once under **Content → Participant
-lists** appear in the picker. **Add to this list** appends them; **Use this list**
-replaces what is there.
+Start with the **Who may bid** panel, which decides what the list means:
+
+| Choice | Who can bid |
+| --- | --- |
+| **Everyone** | Any bidder. A list already on the auction is kept but not used |
+| **Invited participants only** | Only the numbers on the list |
+| **Everyone except blocked participants** | Any bidder except the numbers on the list |
+
+If the list is still empty, your choice takes effect with the first numbers you add. If
+there are numbers on it already, you are asked to confirm, because the same people go
+from invited to blocked or the other way round.
+
+> **Blocking someone does not undo bids they have already placed.** Those bids still count
+> and can still win; the person simply cannot place any more. The panel tells you how many
+> blocked people had already bid. To keep someone out completely, block them before the
+> auction is published.
+
+**Option 1 — use a saved list.** Lists uploaded once under **Content → Participant
+lists** appear in the picker, grouped into invited and blocked. **Add to this list**
+appends them; **Use this list** replaces what is there. Attaching a list also sets **Who
+may bid** to match it. One auction cannot mix invited and blocked numbers, so a list of
+the other kind can only replace the current one.
 
 > Attaching a saved list **copies** the numbers onto this auction. Editing the saved list
 > afterwards never changes who can bid here — which is what you want, because eligibility
@@ -667,12 +694,13 @@ anyone; switch it on to start over.
 **Option 3 — paste numbers** straight into the box, one per line, optionally with a name
 after a comma. Select **Add these**.
 
-Finally, switch **Invited participants only** on in the **Who may bid** panel. Until you
-do, the list is stored but the auction stays open to everyone. The counter beside it
-shows how many numbers are on the list.
+Numbers uploaded or pasted follow the choice in the **Who may bid** panel. On an auction
+still set to **Everyone**, adding numbers makes it invited-only — to block them instead,
+choose **Everyone except blocked participants** first.
 
-The **Eligible participants** table at the bottom lists everyone admitted, showing
-whether each number already exists in the app and how many bids they have placed.
+The table at the bottom — **Eligible participants** or **Blocked participants** — lists
+everyone on the list, showing whether each number already exists in the app and how many
+bids they have placed. Removing someone from a blocked list lets them bid again.
 
 ---
 
@@ -820,7 +848,13 @@ was created, so the terms a bidder accepted are the terms on record.
 
 ![The Content module on the Participant lists tab](assets/screens/admin-16d-content-participant-lists.png)
 
-***Participant lists*** — uploaded phone-number lists that restricted auctions draw on.
+***Participant lists*** — phone-number lists uploaded once and used by any number of
+auctions. When you create a list you choose what it does:
+
+- **Invited list** — only the people on it can bid.
+- **Blocked list** — everyone can bid except the people on it.
+
+The type can be changed until an auction uses the list; after that it is fixed.
 
 ![The Content module on the Branding tab](assets/screens/admin-16e-content-branding.png)
 

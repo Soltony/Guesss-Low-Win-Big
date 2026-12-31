@@ -10,6 +10,7 @@ import { sameEditableValue } from '@/lib/auction-edit';
 import {
   AUCTION_TYPES,
   ELIGIBILITY_MODES,
+  isListMode,
   type AuctionType,
   type EligibilityMode,
 } from '@/lib/types';
@@ -86,18 +87,20 @@ export async function PATCH(
 
   // Who the auction admits. Editable while it runs — unlike the money rules, it
   // cannot re-price a bid that was already placed. Restricting an auction that
-  // is already live can still strand bidders who have paid, so the admin shows
-  // how many that would be before the switch is thrown.
+  // is already live, or blocking people from it, can still strand bidders who
+  // have paid, so the admin shows how many that is.
   if (body.eligibilityMode !== undefined) {
     const mode = String(body.eligibilityMode);
     if (!ELIGIBILITY_MODES.includes(mode as EligibilityMode)) {
       return jsonError(`Participation mode must be one of: ${ELIGIBILITY_MODES.join(', ')}.`, 400);
     }
-    if (mode === 'RESTRICTED') {
+    if (isListMode(mode)) {
       const listed = await participantCount(id);
       if (listed === 0) {
         return jsonError(
-          'Upload the list of eligible participants before restricting this auction — an empty list would let nobody bid.',
+          mode === 'EXCLUDED'
+            ? 'Upload the list of blocked participants first — an empty list would block nobody.'
+            : 'Upload the list of eligible participants before restricting this auction — an empty list would let nobody bid.',
           400
         );
       }
@@ -105,6 +108,21 @@ export async function PATCH(
     if (mode !== auction.eligibilityMode) {
       previous.eligibilityMode = auction.eligibilityMode;
       data.eligibilityMode = mode;
+
+      // Numbers copied from an invited list and now used to block people, or the
+      // reverse, no longer come from that list in any useful sense: a re-sync
+      // would switch the auction straight back.
+      if (isListMode(mode) && auction.sourceListId) {
+        const source = await prisma.participantList.findUnique({
+          where: { id: auction.sourceListId },
+          select: { eligibilityMode: true },
+        });
+        if (source && source.eligibilityMode !== mode) {
+          previous.sourceListId = auction.sourceListId;
+          data.sourceListId = null;
+          data.participantsSyncedAt = null;
+        }
+      }
     }
   }
 

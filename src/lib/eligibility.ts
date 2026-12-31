@@ -2,20 +2,23 @@ import type { Prisma, PrismaClient } from '@prisma/client';
 import prisma from './prisma';
 import { createAuditLog } from './audit-log';
 import {
+  listTurnsAway,
   parseParticipantText,
   rowsToEntries,
   withoutExisting,
+  wouldMixLists,
   type ParsedList,
   type ParticipantEntry,
 } from './eligibility-list';
-import type { EligibilityMode } from './types';
+import { isListMode, LIST_MODES, type EligibilityMode, type ListMode } from './types';
 
 /**
- * Restricted auctions.
+ * Auctions with a participant list.
  *
  * An auction is normally open to every bidder. An operator can instead upload a
- * list of phone numbers, and from that point the auction admits nobody else —
- * a staff sale, a loyalty draw, a branch promotion.
+ * list of phone numbers, which does one of two things: RESTRICTED admits nobody
+ * else — a staff sale, a loyalty draw, a branch promotion — and EXCLUDED admits
+ * everyone else, turning away only the people on it.
  *
  * The list is keyed by phone number, not by bidder, for one reason: the people
  * on it usually have no Bidder row yet. They get one the first time they open
@@ -40,9 +43,31 @@ export {
 export const NOT_ON_LIST_MESSAGE =
   'This auction is open to invited participants only, and your number is not on the list.';
 
-/** What an operator is told when the auction is restricted but nothing is uploaded. */
-export const EMPTY_LIST_MESSAGE =
-  'This auction is restricted to an invited list, but no participants have been uploaded yet.';
+/**
+ * What a bidder on a blocked list is told. It says nothing about a list: the
+ * auction looks open to everyone else, and why this number was left out is for
+ * support to explain, not the bid form.
+ */
+export const BLOCKED_MESSAGE = 'Your number is not eligible to take part in this auction.';
+
+/** What an operator is told when the auction relies on a list with nothing on it. */
+export const EMPTY_LIST_MESSAGES: Record<ListMode, string> = {
+  RESTRICTED:
+    'This auction is restricted to an invited list, but no participants have been uploaded. Upload the list or set it back to open before publishing.',
+  EXCLUDED:
+    'This auction is set to block a list of participants, but nobody has been uploaded. Upload the blocked list or set it back to open before publishing.',
+};
+
+/** A failure with the status the route should return, so handlers stay thin. */
+export class ParticipantListError extends Error {
+  constructor(
+    message: string,
+    readonly status = 400
+  ) {
+    super(message);
+    this.name = 'ParticipantListError';
+  }
+}
 
 export interface EligibilityCheck {
   eligible: boolean;
@@ -52,32 +77,38 @@ export interface EligibilityCheck {
 /** The Prisma client, or the transaction client handed to `$transaction`. */
 type PrismaClientLike = PrismaClient | Prisma.TransactionClient;
 
-export type RestrictedAuction = { id: string; eligibilityMode: string };
+export type AuctionEligibility = { id: string; eligibilityMode: string };
 
-export function isRestricted(auction: RestrictedAuction): boolean {
-  return auction.eligibilityMode === ('RESTRICTED' satisfies EligibilityMode);
+/** The auction's mode, with anything unrecognised read as open. */
+export function eligibilityModeOf(auction: { eligibilityMode: string }): EligibilityMode {
+  return isListMode(auction.eligibilityMode) ? auction.eligibilityMode : 'OPEN';
 }
+
+const refusalMessage = (eligibilityMode: string) =>
+  eligibilityMode === ('EXCLUDED' satisfies EligibilityMode) ? BLOCKED_MESSAGE : NOT_ON_LIST_MESSAGE;
 
 /**
  * Whether one phone number may take part in this auction.
  *
  * An open auction admits everyone without a query. A restricted one with an
- * empty list admits nobody — that is the honest reading of "only these people
- * may bid" when the list is empty, and publishing such an auction is blocked
- * separately so operators never hit it by accident.
+ * empty list admits nobody, and a blocking one with an empty list admits
+ * everybody — the honest reading of each when the list is empty. Publishing
+ * either is refused separately, so operators never hit it by accident.
  */
 export async function participantEligibility(
-  auction: RestrictedAuction,
+  auction: AuctionEligibility,
   phoneNumber: string
 ): Promise<EligibilityCheck> {
-  if (!isRestricted(auction)) return { eligible: true };
+  if (!isListMode(auction.eligibilityMode)) return { eligible: true };
 
   const listed = await prisma.auctionParticipant.findUnique({
     where: { auctionId_phoneNumber: { auctionId: auction.id, phoneNumber } },
     select: { id: true },
   });
 
-  return listed ? { eligible: true } : { eligible: false, reason: NOT_ON_LIST_MESSAGE };
+  return listTurnsAway(auction.eligibilityMode, listed !== null)
+    ? { eligible: false, reason: refusalMessage(auction.eligibilityMode) }
+    : { eligible: true };
 }
 
 export async function participantCount(auctionId: string): Promise<number> {
@@ -85,12 +116,13 @@ export async function participantCount(auctionId: string): Promise<number> {
 }
 
 /**
- * Restricted auctions this bidder is not invited to, keyed by auction id.
+ * Auctions this bidder is turned away from, keyed by auction id: ones they are
+ * not invited to, and ones they are blocked from.
  *
  * The list views render a bid form behind every card, so they need the answer
  * for a whole page in one pass rather than a query per card. Only auctions that
- * are actually restricted can appear here, and only ones a bidder could still
- * bid on — which is a handful at most.
+ * actually have a list can appear here, and only ones a bidder could still bid
+ * on — which is a handful at most.
  */
 export async function blockedAuctionIds(
   bidderId: string | undefined
@@ -103,25 +135,28 @@ export async function blockedAuctionIds(
   });
   if (!bidder) return {};
 
-  const restricted = await prisma.auction.findMany({
-    where: { eligibilityMode: 'RESTRICTED', status: { in: ['SCHEDULED', 'LIVE'] } },
-    select: { id: true },
+  const withList = await prisma.auction.findMany({
+    where: {
+      eligibilityMode: { in: [...LIST_MODES] },
+      status: { in: ['SCHEDULED', 'LIVE'] },
+    },
+    select: { id: true, eligibilityMode: true },
   });
-  if (restricted.length === 0) return {};
+  if (withList.length === 0) return {};
 
-  const invited = await prisma.auctionParticipant.findMany({
+  const rows = await prisma.auctionParticipant.findMany({
     where: {
       phoneNumber: bidder.phoneNumber,
-      auctionId: { in: restricted.map((auction) => auction.id) },
+      auctionId: { in: withList.map((auction) => auction.id) },
     },
     select: { auctionId: true },
   });
-  const allowed = new Set(invited.map((row) => row.auctionId));
+  const listedOn = new Set(rows.map((row) => row.auctionId));
 
   return Object.fromEntries(
-    restricted
-      .filter((auction) => !allowed.has(auction.id))
-      .map((auction) => [auction.id, NOT_ON_LIST_MESSAGE])
+    withList
+      .filter((auction) => listTurnsAway(auction.eligibilityMode, listedOn.has(auction.id)))
+      .map((auction) => [auction.id, refusalMessage(auction.eligibilityMode)])
   );
 }
 
@@ -151,6 +186,8 @@ export interface ImportInput {
   entries: ParticipantEntry[];
   /** `replace` clears the list first; `append` adds to it. */
   mode: 'replace' | 'append';
+  /** What being on this list means, and so the mode the auction ends up in. */
+  eligibilityMode: ListMode;
   actor: { id: string; fullName: string };
   source?: string;
   /** Carried through from the parse so the caller sees one summary. */
@@ -158,16 +195,44 @@ export interface ImportInput {
 }
 
 /**
- * Writes an uploaded list to an auction.
+ * Writes an uploaded list to an auction, and puts the auction in the mode that
+ * list is for — supplying a list is how an operator asks for it to apply.
  *
- * A replace is done inside a transaction so the auction is never briefly left
- * with a half-applied list — on a restricted auction that window would be one
- * in which live bidders are wrongly turned away.
+ * Both happen in one transaction, so the auction is never briefly left with a
+ * half-applied list, or with a blocked list read as an invited one: on a live
+ * auction either window is one in which the wrong people can bid.
  */
 export async function importParticipants(input: ImportInput): Promise<ImportSummary> {
-  const { auctionId, entries, mode, actor } = input;
+  const { auctionId, entries, mode, eligibilityMode, actor } = input;
 
-  const before = await existingNumbers(auctionId);
+  const [auction, before] = await Promise.all([
+    prisma.auction.findUnique({ where: { id: auctionId }, select: { eligibilityMode: true } }),
+    existingNumbers(auctionId),
+  ]);
+  if (!auction) throw new ParticipantListError('Auction not found.', 404);
+
+  if (
+    wouldMixLists({
+      current: auction.eligibilityMode,
+      target: eligibilityMode,
+      existing: before.size,
+      importMode: mode,
+    })
+  ) {
+    const held =
+      auction.eligibilityMode === 'RESTRICTED'
+        ? 'invited'
+        : auction.eligibilityMode === 'EXCLUDED'
+          ? 'blocked'
+          : 'unused';
+    throw new ParticipantListError(
+      `This auction already holds ${before.size.toLocaleString()} ${held} number(s), and these would be ${
+        eligibilityMode === 'EXCLUDED' ? 'blocked' : 'invited'
+      } ones. Replace the current list, or clear it first — one auction cannot mix the two.`,
+      409
+    );
+  }
+
   const { fresh, skipped } =
     mode === 'replace'
       ? { fresh: entries, skipped: 0 }
@@ -191,6 +256,9 @@ export async function importParticipants(input: ImportInput): Promise<ImportSumm
         })),
       });
     }
+    if (auction.eligibilityMode !== eligibilityMode) {
+      await tx.auction.update({ where: { id: auctionId }, data: { eligibilityMode } });
+    }
   });
 
   const total = await participantCount(auctionId);
@@ -202,6 +270,7 @@ export async function importParticipants(input: ImportInput): Promise<ImportSumm
     entity: 'Auction',
     entityId: auctionId,
     details: {
+      eligibilityMode,
       mode,
       added: fresh.length,
       skipped,
@@ -242,35 +311,45 @@ export async function clearParticipants(
 }
 
 /**
- * Bidders who have already bid on this auction but are not on its list.
+ * Bidders who have already bid on this auction but whom its list now turns away.
  *
- * Restricting an auction that is already running, or editing the list under
- * one, can strand people who have paid for bids. The number is surfaced in the
- * admin so that is a decision rather than an accident.
+ * Restricting an auction that is already running, blocking somebody from one,
+ * or editing the list under it can strand people who have paid for bids. The
+ * number is surfaced in the admin so that is a decision rather than an accident.
  */
-export async function unlistedBidderCount(auction: RestrictedAuction): Promise<number> {
-  if (!isRestricted(auction)) return 0;
+export async function turnedAwayBidderCount(auction: AuctionEligibility): Promise<number> {
+  if (!isListMode(auction.eligibilityMode)) return 0;
 
-  const [bidders, listed] = await Promise.all([
-    prisma.bid.findMany({
-      where: { auctionId: auction.id, status: { in: ['ACTIVE', 'PENDING_PAYMENT'] } },
-      select: { bidder: { select: { phoneNumber: true } } },
-      distinct: ['bidderId'],
-    }),
-    existingNumbers(auction.id),
-  ]);
+  const bids = await prisma.bid.findMany({
+    where: { auctionId: auction.id, status: { in: ['ACTIVE', 'PENDING_PAYMENT'] } },
+    select: { bidder: { select: { phoneNumber: true } } },
+    distinct: ['bidderId'],
+  });
 
-  return bidders.filter((bid) => !listed.has(bid.bidder.phoneNumber)).length;
+  return (await turnedAwayPhones(auction, bids.map((bid) => bid.bidder.phoneNumber))).size;
+}
+
+/** Which of these numbers the auction's list turns away. */
+export async function turnedAwayPhones(
+  auction: AuctionEligibility,
+  phoneNumbers: string[]
+): Promise<Set<string>> {
+  if (!isListMode(auction.eligibilityMode) || phoneNumbers.length === 0) return new Set();
+
+  const listed = await existingNumbers(auction.id);
+  return new Set(
+    phoneNumbers.filter((phone) => listTurnsAway(auction.eligibilityMode, listed.has(phone)))
+  );
 }
 
 /**
  * Copies a list onto another auction — used when a re-auction round is opened,
- * so a restricted auction stays restricted to the same people across the whole
+ * so an auction keeps inviting, or blocking, the same people across the whole
  * chain instead of quietly reopening to everyone.
  *
  * Takes the client to run on, so the caller can do this inside the transaction
  * that creates the new round: a round that exists without its list would be
- * one that turns away every one of its own invitees.
+ * one that turns away its own invitees, or lets its blocked bidders in.
  */
 export async function copyParticipants(
   client: PrismaClientLike,

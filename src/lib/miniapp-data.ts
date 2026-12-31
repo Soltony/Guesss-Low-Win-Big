@@ -73,7 +73,11 @@ export interface PublicAuction {
   reauctionAllowPreviousBidders: boolean;
   /** Code of the round this one re-runs, so the app can explain where it came from. */
   parentCode: string | null;
-  /** Open only to an invited list of phone numbers. */
+  /**
+   * Open only to an invited list of phone numbers. An auction that blocks a list
+   * is not flagged at all: it is open to everyone else, and only the bidders it
+   * turns away are told, through `blockedReason`.
+   */
   restricted: boolean;
   /**
    * Who took it and for how much. Present only once the auction has SETTLED,
@@ -462,8 +466,8 @@ export async function getBidderAuctionContext(
   const open = { carriedBids: 0, eligible: true, eligibilityReason: null, returning: false };
   if (!auction) return open;
 
-  // The invite list is the harder gate and is checked first: someone who is not
-  // on it needs to hear that, not a re-auction rule they could never satisfy.
+  // The auction's list is the harder gate and is checked first: someone it turns
+  // away needs to hear that, not a re-auction rule they could never satisfy.
   if (bidder) {
     const invited = await participantEligibility(auction, bidder.phoneNumber);
     if (!invited.eligible) {

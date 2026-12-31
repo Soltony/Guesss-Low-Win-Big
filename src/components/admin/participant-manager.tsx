@@ -24,6 +24,7 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Switch } from '@/components/ui/switch';
 import { Textarea } from '@/components/ui/textarea';
+import { ChoiceGroup } from '@/components/admin/choice-group';
 import {
   AlertDialog,
   AlertDialogAction,
@@ -36,6 +37,12 @@ import {
 } from '@/components/ui/alert-dialog';
 import { useToast } from '@/hooks/use-toast';
 import { maskPhone } from '@/lib/format';
+import {
+  ELIGIBILITY_MODE_LABELS,
+  isListMode,
+  type EligibilityMode,
+  type ListMode,
+} from '@/lib/types';
 
 const ACCEPTED = '.csv,.txt,.tsv,.xlsx,.xlsm';
 const PAGE_SIZE = 50;
@@ -84,6 +91,8 @@ interface SourceList {
 export interface SavedListOption {
   id: string;
   name: string;
+  /** Whether attaching it invites the people on it or blocks them. */
+  eligibilityMode: ListMode;
   entryCount: number;
 }
 
@@ -92,7 +101,13 @@ export function ParticipantManager({
   savedLists,
   canUpdate,
 }: {
-  auction: { id: string; code: string; title: string; status: string; restricted: boolean };
+  auction: {
+    id: string;
+    code: string;
+    title: string;
+    status: string;
+    eligibilityMode: EligibilityMode;
+  };
   /** Reusable rosters from Content → Participant lists. */
   savedLists: SavedListOption[];
   canUpdate: boolean;
@@ -102,10 +117,15 @@ export function ParticipantManager({
   const fileRef = useRef<HTMLInputElement>(null);
 
   const [participants, setParticipants] = useState<Participant[]>([]);
-  const [restricted, setRestricted] = useState(auction.restricted);
+  /** The mode the auction is actually in. */
+  const [savedMode, setSavedMode] = useState<EligibilityMode>(auction.eligibilityMode);
+  // A mode picked while the list is still empty. It cannot apply to nothing, so
+  // it waits here and goes in with the first numbers uploaded.
+  const [pendingMode, setPendingMode] = useState<ListMode | null>(null);
+  const [confirmMode, setConfirmMode] = useState<ListMode | null>(null);
   const [listTotal, setListTotal] = useState(0);
   const [matchTotal, setMatchTotal] = useState(0);
-  const [unlisted, setUnlisted] = useState(0);
+  const [turnedAway, setTurnedAway] = useState(0);
   const [page, setPage] = useState(1);
   const [search, setSearch] = useState('');
   const [loading, setLoading] = useState(true);
@@ -119,6 +139,15 @@ export function ParticipantManager({
   const [pickedList, setPickedList] = useState('');
 
   const usableLists = savedLists.filter((list) => list.entryCount > 0);
+  const picked = usableLists.find((list) => list.id === pickedList);
+
+  const waiting = listTotal === 0 && pendingMode !== null && pendingMode !== savedMode;
+  const mode: EligibilityMode = waiting && pendingMode ? pendingMode : savedMode;
+  const blocking = mode === 'EXCLUDED';
+  // What numbers uploaded here will be. Uploading to an open auction invites.
+  const uploadMode: ListMode = isListMode(mode) ? mode : 'RESTRICTED';
+  // One auction cannot hold invited and blocked numbers side by side.
+  const cannotAdd = listTotal > 0 && picked !== undefined && picked.eligibilityMode !== savedMode;
 
   const locked = auction.status === 'SETTLED' || auction.status === 'CANCELLED';
   const editable = canUpdate && !locked;
@@ -141,8 +170,8 @@ export function ParticipantManager({
       setParticipants(data.participants ?? []);
       setListTotal(data.listTotal ?? 0);
       setMatchTotal(data.total ?? 0);
-      setUnlisted(data.unlistedBidders ?? 0);
-      setRestricted(Boolean(data.restricted));
+      setTurnedAway(data.turnedAwayBidders ?? 0);
+      setSavedMode(data.eligibilityMode ?? 'OPEN');
       setSourceList(data.sourceList ?? null);
     } catch (error: any) {
       toast({ variant: 'destructive', title: 'Load failed', description: error?.message });
@@ -171,6 +200,7 @@ export function ParticipantManager({
           }
         : null
     );
+    setPendingMode(null);
     setPage(1);
     load();
     router.refresh();
@@ -184,6 +214,7 @@ export function ParticipantManager({
       const body = new FormData();
       body.append('file', file);
       body.append('mode', replaceExisting ? 'replace' : 'append');
+      body.append('eligibilityMode', uploadMode);
 
       const response = await fetch(`/api/admin/auctions/${auction.id}/participants`, {
         method: 'POST',
@@ -198,7 +229,7 @@ export function ParticipantManager({
       }
 
       toast({
-        title: `${data.added} participant(s) added`,
+        title: `${data.added} participant(s) ${uploadMode === 'EXCLUDED' ? 'blocked' : 'added'}`,
         description: `${data.total} on the list for #${auction.code}.`,
       });
       afterChange(data);
@@ -218,7 +249,11 @@ export function ParticipantManager({
       const response = await fetch(`/api/admin/auctions/${auction.id}/participants`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ text: paste, mode: replaceExisting ? 'replace' : 'append' }),
+        body: JSON.stringify({
+          text: paste,
+          mode: replaceExisting ? 'replace' : 'append',
+          eligibilityMode: uploadMode,
+        }),
       });
       const data = await response.json().catch(() => ({}));
 
@@ -228,7 +263,9 @@ export function ParticipantManager({
         return;
       }
 
-      toast({ title: `${data.added} participant(s) added` });
+      toast({
+        title: `${data.added} participant(s) ${uploadMode === 'EXCLUDED' ? 'blocked' : 'added'}`,
+      });
       setPaste('');
       afterChange(data);
     } catch {
@@ -265,7 +302,9 @@ export function ParticipantManager({
 
       toast({
         title: `"${data.listName}" applied`,
-        description: `${data.total?.toLocaleString() ?? 0} invited participant(s) on #${auction.code}.`,
+        description: `${data.total?.toLocaleString() ?? 0} ${
+          data.eligibilityMode === 'EXCLUDED' ? 'blocked' : 'invited'
+        } participant(s) on #${auction.code}.`,
       });
       setPickedList('');
       afterChange(data);
@@ -323,22 +362,44 @@ export function ParticipantManager({
     }
   };
 
-  const setMode = async (next: boolean) => {
+  /**
+   * Picking a mode applies it only when that is unambiguous. With no list yet it
+   * waits for one; with a list already there it asks first, because the same
+   * numbers go from the only people who can bid to the only ones who cannot.
+   */
+  const chooseMode = (next: EligibilityMode) => {
+    if (next === mode) return;
+    if (!isListMode(next)) {
+      setPendingMode(null);
+      if (savedMode !== 'OPEN') applyMode('OPEN');
+      return;
+    }
+    if (listTotal === 0) setPendingMode(next);
+    else setConfirmMode(next);
+  };
+
+  const applyMode = async (next: EligibilityMode) => {
     setBusy('mode');
     try {
       const response = await fetch(`/api/admin/auctions/${auction.id}`, {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ eligibilityMode: next ? 'RESTRICTED' : 'OPEN' }),
+        body: JSON.stringify({ eligibilityMode: next }),
       });
       const data = await response.json().catch(() => ({}));
       if (!response.ok) {
         toast({ variant: 'destructive', title: 'Could not change', description: data?.error });
         return;
       }
-      setRestricted(next);
+      setSavedMode(next);
+      setConfirmMode(null);
       toast({
-        title: next ? 'Restricted to the invited list' : 'Open to every bidder',
+        title:
+          next === 'RESTRICTED'
+            ? 'Restricted to the invited list'
+            : next === 'EXCLUDED'
+              ? 'Open to everyone except the blocked list'
+              : 'Open to every bidder',
       });
       load();
       router.refresh();
@@ -403,7 +464,7 @@ export function ParticipantManager({
             <CardHeader>
               <CardTitle>Use a saved list</CardTitle>
               <CardDescription>
-                Rosters uploaded once under{' '}
+                Lists uploaded once under{' '}
                 <Link href="/admin/content" className="underline">
                   Content → Participant lists
                 </Link>
@@ -418,19 +479,41 @@ export function ParticipantManager({
                 className="h-10 w-full rounded-md border border-input bg-background px-3 text-sm"
               >
                 <option value="">Select a saved list…</option>
-                {usableLists.map((list) => (
-                  <option key={list.id} value={list.id}>
-                    {list.name} — {list.entryCount.toLocaleString()} number(s)
-                  </option>
-                ))}
+                {(
+                  [
+                    ['RESTRICTED', 'Invited lists'],
+                    ['EXCLUDED', 'Blocked lists'],
+                  ] as const
+                ).map(([kind, heading]) => {
+                  const lists = usableLists.filter((list) => list.eligibilityMode === kind);
+                  return lists.length === 0 ? null : (
+                    <optgroup key={kind} label={heading}>
+                      {lists.map((list) => (
+                        <option key={list.id} value={list.id}>
+                          {list.name} — {list.entryCount.toLocaleString()} number(s)
+                        </option>
+                      ))}
+                    </optgroup>
+                  );
+                })}
               </select>
+
+              {picked && (
+                <p className="text-xs text-muted-foreground">
+                  {picked.eligibilityMode === 'EXCLUDED'
+                    ? 'A blocked list: everyone can bid on this auction except the people on it.'
+                    : 'An invited list: only the people on it can bid on this auction.'}
+                  {cannotAdd &&
+                    ' It cannot be added to the numbers already here, which are not of that kind — use it to replace them.'}
+                </p>
+              )}
 
               <div className="flex flex-wrap justify-end gap-2">
                 <Button
                   type="button"
                   size="sm"
                   variant="outline"
-                  disabled={!pickedList || busy !== null}
+                  disabled={!pickedList || cannotAdd || busy !== null}
                   onClick={() => attachList(pickedList, 'append')}
                 >
                   {busy === 'attach' && <Loader2 className="mr-1.5 h-4 w-4 animate-spin" />}
@@ -461,6 +544,13 @@ export function ParticipantManager({
                 it. Numbers are matched however they are written — 0912…, +251912… and 251912… are
                 the same person.
               </CardDescription>
+              <p className="text-sm font-medium">
+                {blocking
+                  ? 'Numbers added here will be blocked from bidding.'
+                  : mode === 'RESTRICTED'
+                    ? 'Numbers added here will be the only ones that can bid.'
+                    : 'Adding numbers here makes the auction invited-only. To block them instead, choose that under Who may bid first.'}
+              </p>
             </CardHeader>
             <CardContent className="space-y-4">
               <button
@@ -592,11 +682,21 @@ export function ParticipantManager({
         <Card>
           <CardHeader className="gap-3 sm:flex-row sm:items-center sm:justify-between">
             <div>
-              <CardTitle>Eligible participants</CardTitle>
+              <CardTitle>
+                {blocking
+                  ? 'Blocked participants'
+                  : mode === 'RESTRICTED'
+                    ? 'Eligible participants'
+                    : 'Participant list'}
+              </CardTitle>
               <CardDescription>
                 {listTotal === 0
                   ? 'Nobody has been added yet.'
-                  : `${listTotal.toLocaleString()} number(s) may bid on #${auction.code}.`}
+                  : blocking
+                    ? `${listTotal.toLocaleString()} number(s) cannot bid on #${auction.code}.`
+                    : mode === 'RESTRICTED'
+                      ? `${listTotal.toLocaleString()} number(s) may bid on #${auction.code}.`
+                      : `${listTotal.toLocaleString()} number(s) kept but not in use — anyone can bid on #${auction.code}.`}
               </CardDescription>
             </div>
             <div className="flex shrink-0 gap-2">
@@ -664,7 +764,9 @@ export function ParticipantManager({
                       <td colSpan={6} className="px-3 py-10 text-center text-sm text-muted-foreground">
                         {search
                           ? 'No participant matches that search.'
-                          : 'No participants yet — upload a list to restrict this auction.'}
+                          : blocking
+                            ? 'No participants yet — upload the list of people to block.'
+                            : 'No participants yet — upload a list to restrict this auction.'}
                       </td>
                     </tr>
                   )}
@@ -773,39 +875,58 @@ export function ParticipantManager({
             <CardTitle>Who may bid</CardTitle>
           </CardHeader>
           <CardContent className="space-y-4">
-            <div className="flex items-start justify-between gap-4">
-              <div>
-                <Label htmlFor="restricted">Invited participants only</Label>
-                <p className="text-xs text-muted-foreground">
-                  {restricted
-                    ? 'Only the numbers on this list can place a bid. Everyone else still sees the auction, but the bid form is closed to them.'
-                    : 'Any bidder in the app can take part.'}
-                </p>
-              </div>
-              <Switch
-                id="restricted"
-                checked={restricted}
-                disabled={!editable || busy !== null}
-                onCheckedChange={setMode}
-              />
-            </div>
+            <ChoiceGroup
+              label="Who may bid"
+              value={mode}
+              disabled={!editable || loading || busy !== null}
+              choices={[
+                {
+                  value: 'OPEN',
+                  label: ELIGIBILITY_MODE_LABELS.OPEN,
+                  hint: 'Any bidder in the app can take part.',
+                },
+                {
+                  value: 'RESTRICTED',
+                  label: ELIGIBILITY_MODE_LABELS.RESTRICTED,
+                  hint: 'Only the numbers on this list can place a bid. Everyone else still sees the auction, but the bid form is closed to them.',
+                },
+                {
+                  value: 'EXCLUDED',
+                  label: ELIGIBILITY_MODE_LABELS.EXCLUDED,
+                  hint: 'Anyone can place a bid except the numbers on this list, who still see the auction but find the bid form closed.',
+                },
+              ]}
+              onChange={chooseMode}
+            />
 
-            {restricted && listTotal === 0 && (
-              <Alert variant="destructive">
+            {!loading && waiting && (
+              <Alert>
                 <AlertCircle className="h-4 w-4" />
                 <AlertDescription className="text-xs">
-                  The list is empty, so nobody can bid. Upload participants, or switch this off.
+                  Not applied yet. Upload or pick a {blocking ? 'blocked' : 'invited'} list and it
+                  takes effect with those numbers.
                 </AlertDescription>
               </Alert>
             )}
 
-            {restricted && unlisted > 0 && (
+            {!loading && !waiting && mode !== 'OPEN' && listTotal === 0 && (
               <Alert variant="destructive">
                 <AlertCircle className="h-4 w-4" />
                 <AlertDescription className="text-xs">
-                  {unlisted} bidder(s) have already bid on this auction but are not on the list.
-                  Their existing bids still count towards the result — they simply cannot place any
-                  more. Add them, or settle knowing they are locked out.
+                  {blocking
+                    ? 'The list is empty, so nobody is blocked. Upload the people to block, or set this back to everyone.'
+                    : 'The list is empty, so nobody can bid. Upload participants, or set this back to everyone.'}
+                </AlertDescription>
+              </Alert>
+            )}
+
+            {turnedAway > 0 && !waiting && (
+              <Alert variant="destructive">
+                <AlertCircle className="h-4 w-4" />
+                <AlertDescription className="text-xs">
+                  {blocking
+                    ? `${turnedAway} blocked bidder(s) had already bid on this auction. Their existing bids still count towards the result and can win — they simply cannot place any more.`
+                    : `${turnedAway} bidder(s) have already bid on this auction but are not on the list. Their existing bids still count towards the result — they simply cannot place any more. Add them, or settle knowing they are locked out.`}
                 </AlertDescription>
               </Alert>
             )}
@@ -837,6 +958,40 @@ export function ParticipantManager({
           </CardContent>
         </Card>
       </div>
+
+      <AlertDialog
+        open={confirmMode !== null}
+        onOpenChange={(open) => !open && setConfirmMode(null)}
+      >
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>
+              {confirmMode === 'EXCLUDED'
+                ? `Block the ${listTotal.toLocaleString()} number(s) on this list?`
+                : `Let only the ${listTotal.toLocaleString()} number(s) on this list bid?`}
+            </AlertDialogTitle>
+            <AlertDialogDescription>
+              {confirmMode === 'EXCLUDED'
+                ? `Everyone will be able to bid on #${auction.code} except the people already on this list. If they were invited, they no longer will be.`
+                : `Nobody will be able to bid on #${auction.code} except the people already on this list. If they were blocked, they no longer will be.`}{' '}
+              To use a different list, replace this one instead.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Leave it as it is</AlertDialogCancel>
+            <AlertDialogAction
+              disabled={busy !== null}
+              onClick={(event) => {
+                event.preventDefault();
+                if (confirmMode) applyMode(confirmMode);
+              }}
+            >
+              {busy === 'mode' && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
+              {confirmMode === 'EXCLUDED' ? 'Block them' : 'Only let them bid'}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
 
       <AlertDialog open={clearOpen} onOpenChange={setClearOpen}>
         <AlertDialogContent>

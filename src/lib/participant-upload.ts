@@ -96,6 +96,8 @@ export async function readParticipantUpload(req: NextRequest): Promise<UploadRea
 
   const body = ((await readJsonBody(req)) ?? {}) as Record<string, unknown>;
   const mode = body.mode === 'replace' ? 'replace' : 'append';
+  // Carried across so a pasted list can say what it is for, as an upload can.
+  if (typeof body.eligibilityMode === 'string') fields.eligibilityMode = body.eligibilityMode;
 
   if (typeof body.text === 'string') {
     return { parsed: parseParticipantText(body.text), mode, source: 'MANUAL', fields };

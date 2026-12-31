@@ -5,7 +5,7 @@ import { ParticipantManager } from '@/components/admin/participant-manager';
 import { StatusBadge } from '@/components/admin/status-badge';
 import { getCurrentUser } from '@/lib/session';
 import { hasPermission } from '@/lib/permissions';
-import { isRestricted } from '@/lib/eligibility';
+import { eligibilityModeOf } from '@/lib/eligibility';
 import { listSummaries } from '@/lib/participant-lists';
 
 export const dynamic = 'force-dynamic';
@@ -40,7 +40,7 @@ export default async function AuctionParticipantsPage({
   return (
     <>
       <PageHeader
-        title="Eligible participants"
+        title="Participants"
         breadcrumbs={[
           { label: 'Auctions', href: '/admin/auctions' },
           { label: `#${auction.code}`, href: `/admin/auctions/${auction.id}` },
@@ -56,11 +56,12 @@ export default async function AuctionParticipantsPage({
           code: auction.code,
           title: auction.title,
           status: auction.status,
-          restricted: isRestricted(auction),
+          eligibilityMode: eligibilityModeOf(auction),
         }}
         savedLists={savedLists.map((list) => ({
           id: list.id,
           name: list.name,
+          eligibilityMode: list.eligibilityMode,
           entryCount: list.entryCount,
         }))}
         canUpdate={hasPermission(user, 'auctions', 'update')}

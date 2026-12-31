@@ -41,7 +41,7 @@ export default async function ContentPage() {
     <>
       <PageHeader
         title="Content"
-        description="Home-page banners, mini-app ad popups, the terms & conditions and invited-participant lists used by auctions, and the app icon."
+        description="Home-page banners, mini-app ad popups, the terms & conditions and participant lists used by auctions, and the app icon."
       />
       <ContentManager
         banners={banners.map((banner) => ({

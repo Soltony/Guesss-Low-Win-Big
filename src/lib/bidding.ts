@@ -203,16 +203,17 @@ export async function placeBid(input: PlaceBidInput): Promise<PlaceBidResult> {
     throw new BidRejected(message, 'AUCTION_NOT_LIVE', 409);
   }
 
-  // ---- Invited participants ----
-  // A restricted auction admits only the numbers on its uploaded list, however
-  // the bidder found the page. Checked before anything about the amount, so an
-  // uninvited bidder hears the real reason rather than a complaint about their
-  // bid, and well before any money is discussed.
+  // ---- Invited and blocked participants ----
+  // A restricted auction admits only the numbers on its uploaded list, and a
+  // blocking one everybody but them, however the bidder found the page. Checked
+  // before anything about the amount, so a bidder who is turned away hears the
+  // real reason rather than a complaint about their bid, and well before any
+  // money is discussed.
   const invited = await participantEligibility(auction, bidder.phoneNumber);
   if (!invited.eligible) {
     throw new BidRejected(
       invited.reason ?? 'You are not eligible to bid on this auction.',
-      'NOT_ON_PARTICIPANT_LIST',
+      auction.eligibilityMode === 'EXCLUDED' ? 'ON_BLOCKED_LIST' : 'NOT_ON_PARTICIPANT_LIST',
       403
     );
   }

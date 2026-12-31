@@ -3,9 +3,10 @@ import prisma from '@/lib/prisma';
 import { isGuardFailure, jsonError, parsePaging, requirePermission } from '@/lib/api';
 import {
   clearParticipants,
+  eligibilityModeOf,
   importParticipants,
-  isRestricted,
-  unlistedBidderCount,
+  turnedAwayBidderCount,
+  type ImportSummary,
 } from '@/lib/eligibility';
 import {
   applyListToAuction,
@@ -19,12 +20,14 @@ import {
   readParticipantUpload,
   toParticipantCsv,
 } from '@/lib/participant-upload';
+import { isListMode, type ListMode } from '@/lib/types';
 
 export const dynamic = 'force-dynamic';
 export const runtime = 'nodejs';
 
 /**
- * The invited-participant list for one auction.
+ * The participant list for one auction — the people it invites, or the people it
+ * blocks, depending on the auction's `eligibilityMode`.
  *
  * GET    — page through the list, or export it as CSV with `?format=csv`
  * POST   — import a file, a pasted list, or a saved list from Content
@@ -79,7 +82,7 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ id: 
 
   const { skip, take, page, pageSize } = parsePaging(req, 50);
 
-  const [rows, total, listTotal, unlisted, sourceList] = await Promise.all([
+  const [rows, total, listTotal, turnedAway, sourceList] = await Promise.all([
     prisma.auctionParticipant.findMany({
       where,
       orderBy: { createdAt: 'asc' },
@@ -89,11 +92,11 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ id: 
     }),
     prisma.auctionParticipant.count({ where }),
     prisma.auctionParticipant.count({ where: { auctionId: id } }),
-    unlistedBidderCount(auction),
+    turnedAwayBidderCount(auction),
     attachedList(auction),
   ]);
 
-  // Whether each invitee has actually turned up, resolved by phone rather than
+  // Whether each person has actually turned up, resolved by phone rather than
   // by a stored link — the list is uploaded long before most of these people
   // have a bidder profile at all.
   const bidders = await prisma.bidder.findMany({
@@ -121,8 +124,8 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ id: 
     pageSize,
     total,
     listTotal,
-    restricted: isRestricted(auction),
-    unlistedBidders: unlisted,
+    eligibilityMode: eligibilityModeOf(auction),
+    turnedAwayBidders: turnedAway,
     sourceList,
     participants: rows.map((row) => {
       const bidder = byPhone.get(row.phoneNumber);
@@ -183,7 +186,6 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
 
         return NextResponse.json({
           ok: true,
-          restricted: await restrictAfterImport(auction, applied.total),
           ...applied,
           rejected: [],
           rejectedTotal: 0,
@@ -199,6 +201,19 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
   if (isUploadFailure(upload)) return jsonError(upload.error, upload.status);
   const { parsed, mode, source } = upload;
 
+  // Whether these numbers are being invited or blocked. A caller that does not
+  // say is adding to whatever the auction already has, and to an invited list
+  // when it has none.
+  const requested = upload.fields.eligibilityMode;
+  if (requested && !isListMode(requested)) {
+    return jsonError('Choose whether these numbers are invited or blocked.', 400);
+  }
+  const eligibilityMode: ListMode = isListMode(requested)
+    ? requested
+    : isListMode(auction.eligibilityMode)
+      ? auction.eligibilityMode
+      : 'RESTRICTED';
+
   if (parsed.entries.length === 0) {
     const failure = emptyParseError(parsed);
     return jsonError(failure.error, failure.status, { rejected: failure.rejected });
@@ -210,14 +225,21 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
     );
   }
 
-  const summary = await importParticipants({
-    auctionId: id,
-    entries: parsed.entries,
-    mode,
-    source,
-    actor,
-    parsed,
-  });
+  let summary: ImportSummary;
+  try {
+    summary = await importParticipants({
+      auctionId: id,
+      entries: parsed.entries,
+      mode,
+      eligibilityMode,
+      source,
+      actor,
+      parsed,
+    });
+  } catch (error) {
+    if (error instanceof ParticipantListError) return jsonError(error.message, error.status);
+    throw error;
+  }
 
   // Replacing the roster from a file makes it a snapshot of nothing in
   // particular, so the auction stops claiming to come from a saved list.
@@ -232,30 +254,12 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
 
   return NextResponse.json({
     ok: true,
-    restricted: await restrictAfterImport(auction, summary.total),
+    eligibilityMode,
     ...summary,
     // Only the first few are worth showing; the rest would fill the screen.
     rejected: summary.rejected.slice(0, 20),
     rejectedTotal: summary.rejected.length,
   });
-}
-
-/**
- * A list is only meaningful once the auction is actually restricted; switching
- * it on after a successful import is what the operator meant by supplying one.
- */
-async function restrictAfterImport(
-  auction: { id: string; eligibilityMode: string },
-  total: number
-): Promise<boolean> {
-  if (isRestricted(auction)) return true;
-  if (total === 0) return false;
-
-  await prisma.auction.update({
-    where: { id: auction.id },
-    data: { eligibilityMode: 'RESTRICTED' },
-  });
-  return true;
 }
 
 export async function DELETE(_req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
@@ -278,13 +282,13 @@ export async function DELETE(_req: NextRequest, { params }: { params: Promise<{ 
 
   const removed = await clearParticipants(id, { id: user.id, fullName: user.fullName });
 
-  // An empty list on a restricted auction would turn everyone away, which is
-  // never what clearing it means — clearing is how you reopen an auction. The
-  // saved-list link goes with it: there is no longer a roster for it to explain.
+  // An empty invited list would turn everyone away, which is never what clearing
+  // it means — clearing is how you reopen an auction, and an empty blocked list
+  // is an open auction already. The saved-list link goes with it: there is no longer a roster for it to explain.
   await prisma.auction.update({
     where: { id },
     data: { eligibilityMode: 'OPEN', sourceListId: null, participantsSyncedAt: null },
   });
 
-  return NextResponse.json({ ok: true, removed, restricted: false });
+  return NextResponse.json({ ok: true, removed, eligibilityMode: 'OPEN' });
 }

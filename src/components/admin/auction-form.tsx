@@ -10,7 +10,14 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/com
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Switch } from '@/components/ui/switch';
+import { ChoiceGroup } from '@/components/admin/choice-group';
 import { useToast } from '@/hooks/use-toast';
+import {
+  ELIGIBILITY_MODE_LABELS,
+  isListMode,
+  type EligibilityMode,
+  type ListMode,
+} from '@/lib/types';
 
 interface ItemOption {
   id: string;
@@ -29,6 +36,7 @@ interface TermsOption {
 export interface ParticipantListOption {
   id: string;
   name: string;
+  eligibilityMode: ListMode;
   entryCount: number;
 }
 
@@ -98,7 +106,7 @@ export function AuctionForm({
   mode: 'create' | 'edit';
   items: ItemOption[];
   terms: TermsOption[];
-  /** Saved rosters from Content, offered when the auction is invited-only. */
+  /** Saved lists from Content, offered when the auction invites or blocks people. */
   participantLists?: ParticipantListOption[];
   defaults: AuctionDefaults;
   initial?: Partial<AuctionFormValues>;
@@ -111,14 +119,18 @@ export function AuctionForm({
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  // Who may bid. Picking a saved roster restricts the auction as part of this
-  // save, because the numbers already exist and can simply be copied onto the
-  // new draft. Leaving the roster on "upload a new list" keeps the older route:
-  // the draft is created open, and the operator is taken straight to the page
-  // that uploads a list, which is what switches it to invited-only.
-  const [restricted, setRestricted] = useState(false);
+  // Who may bid. Picking a saved list applies it as part of this save, because
+  // the numbers already exist and can simply be copied onto the new draft.
+  // Leaving it on "upload a new list" creates the draft in the chosen mode with
+  // nothing on its list, which cannot be published, and takes the operator
+  // straight to the page that uploads one.
+  const [eligibilityMode, setEligibilityMode] = useState<EligibilityMode>('OPEN');
   const [participantListId, setParticipantListId] = useState('');
-  const usableLists = participantLists.filter((list) => list.entryCount > 0);
+  const usesList = isListMode(eligibilityMode);
+  const blocking = eligibilityMode === 'EXCLUDED';
+  const usableLists = participantLists.filter(
+    (list) => list.entryCount > 0 && list.eligibilityMode === eligibilityMode
+  );
 
   const now = new Date();
   const [form, setForm] = useState<AuctionFormValues>({
@@ -174,7 +186,7 @@ export function AuctionForm({
     setSaving(true);
     setError(null);
 
-    const attachList = mode === 'create' && restricted ? participantListId : '';
+    const attachList = mode === 'create' && usesList ? participantListId : '';
 
     const payload = {
       ...form,
@@ -185,6 +197,7 @@ export function AuctionForm({
       termsId: form.termsId || null,
       titleAm: form.titleAm || null,
       subtitle: form.subtitle || null,
+      ...(mode === 'create' ? { eligibilityMode } : {}),
       ...(attachList ? { participantListId: attachList } : {}),
     };
 
@@ -207,7 +220,7 @@ export function AuctionForm({
       const auctionId = data.id ?? initial?.id;
       // Only send the operator off to the upload page when there is still a
       // list to supply — a saved roster has already been copied on by now.
-      const uploadNext = mode === 'create' && restricted && !data.participants;
+      const uploadNext = mode === 'create' && usesList && !data.participants;
 
       toast({
         title: mode === 'create' ? 'Auction created' : 'Auction updated',
@@ -215,9 +228,9 @@ export function AuctionForm({
         description: data.participantsError
           ? `The auction was created, but the list could not be attached: ${data.participantsError}`
           : data.participants
-            ? `Restricted to "${data.participants.listName}" — ${data.participants.total.toLocaleString()} invited participant(s).`
+            ? `${blocking ? 'Blocking' : 'Restricted to'} "${data.participants.listName}" — ${data.participants.total.toLocaleString()} ${blocking ? 'blocked' : 'invited'} participant(s).`
             : uploadNext
-              ? 'Upload the invited list to restrict who can bid — until you do, the auction is open to everyone and cannot be published.'
+              ? `Upload the ${blocking ? 'blocked' : 'invited'} list next — the auction cannot be published until you do.`
               : undefined,
       });
       router.push(
@@ -637,26 +650,44 @@ export function AuctionForm({
             <CardHeader>
               <CardTitle>Participation</CardTitle>
               <CardDescription>
-                Who is allowed to bid. An open auction is the norm; a restricted one admits only
-                the phone numbers you upload.
+                Who is allowed to bid. Everyone still sees the auction in the app, whichever you
+                choose.
               </CardDescription>
             </CardHeader>
             <CardContent className="space-y-4">
-              <div className="flex items-start justify-between gap-4">
-                <div>
-                  <Label htmlFor="restricted">Invited participants only</Label>
-                  <p className="text-xs text-muted-foreground">
-                    Everyone still sees the auction in the app, but only the people on your list can
-                    place a bid.
-                  </p>
-                </div>
-                <Switch id="restricted" checked={restricted} onCheckedChange={setRestricted} />
-              </div>
+              <ChoiceGroup
+                label="Who may bid"
+                value={eligibilityMode}
+                choices={[
+                  {
+                    value: 'OPEN',
+                    label: ELIGIBILITY_MODE_LABELS.OPEN,
+                    hint: 'Any bidder in the app can take part.',
+                  },
+                  {
+                    value: 'RESTRICTED',
+                    label: ELIGIBILITY_MODE_LABELS.RESTRICTED,
+                    hint: 'Only the people on your list can place a bid.',
+                  },
+                  {
+                    value: 'EXCLUDED',
+                    label: ELIGIBILITY_MODE_LABELS.EXCLUDED,
+                    hint: 'Any bidder can take part, except the people on your list.',
+                  },
+                ]}
+                onChange={(next) => {
+                  setEligibilityMode(next);
+                  // The lists on offer differ by kind, so a pick does not carry over.
+                  setParticipantListId('');
+                }}
+              />
 
-              {restricted && (
+              {usesList && (
                 <>
                   <div className="space-y-1.5">
-                    <Label htmlFor="participantListId">Eligible participants</Label>
+                    <Label htmlFor="participantListId">
+                      {blocking ? 'Blocked participants' : 'Eligible participants'}
+                    </Label>
                     <select
                       id="participantListId"
                       value={participantListId}
@@ -683,15 +714,19 @@ export function AuctionForm({
                     <Lock className="h-4 w-4" />
                     <AlertDescription className="text-xs">
                       {participantListId
-                        ? 'The saved list is copied onto this auction when you save, and it becomes invited-only straight away. The copy is its own roster from then on — editing the saved list later will not change who can bid here, but the auction will offer you a re-sync.'
-                        : 'Saving takes you straight to the upload page for this auction — a list can only be attached once the draft exists. The auction stays open to everyone, and cannot be published, until the list is in.'}
+                        ? `The saved list is copied onto this auction when you save, and ${
+                            blocking
+                              ? 'the people on it are blocked'
+                              : 'it becomes invited-only'
+                          } straight away. The copy is the auction's own from then on — editing the saved list later will not change who can bid here, but the auction will offer you a re-sync.`
+                        : 'Saving takes you straight to the upload page for this auction — a list can only be attached once the draft exists. The auction cannot be published until the list is in.'}
                     </AlertDescription>
                   </Alert>
 
                   {usableLists.length === 0 && (
                     <p className="text-xs text-muted-foreground">
-                      No saved lists with numbers on them yet — upload one under Content to reuse it
-                      across auctions.
+                      No saved {blocking ? 'blocked' : 'invited'} lists with numbers on them yet —
+                      upload one under Content to reuse it across auctions.
                     </p>
                   )}
                 </>
@@ -826,7 +861,7 @@ export function AuctionForm({
         <Button type="submit" className="w-full" disabled={saving || items.length === 0}>
           {saving && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
           {mode === 'create'
-            ? restricted
+            ? usesList && !participantListId
               ? 'Create draft & upload list'
               : 'Create draft'
             : 'Save changes'}

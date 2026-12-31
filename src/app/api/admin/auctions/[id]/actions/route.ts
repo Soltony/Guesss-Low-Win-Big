@@ -5,10 +5,11 @@ import { createAuditLog } from '@/lib/audit-log';
 import { requestChange, requiresApproval } from '@/lib/approvals';
 import { settleAuction } from '@/lib/auction-engine';
 import { createReauction } from '@/lib/reauction';
-import { isRestricted, participantCount } from '@/lib/eligibility';
+import { EMPTY_LIST_MESSAGES, participantCount } from '@/lib/eligibility';
 import { notify } from '@/lib/notifications';
 import { getSettings } from '@/lib/settings';
 import { toNum } from '@/lib/format';
+import { isListMode } from '@/lib/types';
 import { returnEarnedBidsForAuction } from '@/lib/earned-bids';
 
 export const dynamic = 'force-dynamic';
@@ -42,12 +43,10 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
         return jsonError('The end time is in the past — update it before publishing.', 400);
       }
       // A restricted auction with nothing uploaded admits nobody, so publishing
-      // it would put a page in the app that every bidder is turned away from.
-      if (isRestricted(auction) && (await participantCount(id)) === 0) {
-        return jsonError(
-          'This auction is restricted to an invited list, but no participants have been uploaded. Upload the list or set it back to open before publishing.',
-          400
-        );
+      // it would put a page in the app that every bidder is turned away from. A
+      // blocking one with nothing uploaded lets in the very people it is for.
+      if (isListMode(auction.eligibilityMode) && (await participantCount(id)) === 0) {
+        return jsonError(EMPTY_LIST_MESSAGES[auction.eligibilityMode], 400);
       }
 
       if (await requiresApproval('publish')) {

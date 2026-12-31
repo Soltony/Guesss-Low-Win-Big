@@ -6,6 +6,7 @@ import {
   AlertCircle,
   Archive,
   ArchiveRestore,
+  Ban,
   Download,
   Loader2,
   Pencil,
@@ -41,14 +42,17 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from '@/components/ui/alert-dialog';
+import { ChoiceGroup, type Choice } from '@/components/admin/choice-group';
 import { EmptyRow, TableCard } from '@/components/admin/data-shell';
 import { useToast } from '@/hooks/use-toast';
 import { maskPhone } from '@/lib/format';
+import { LIST_MODE_LABELS, type ListMode } from '@/lib/types';
 
 /**
  * Saved participant lists, managed beside the terms versions.
  *
- * A list is uploaded once here and attached to as many auctions as needed.
+ * A list is uploaded once here and attached to as many auctions as needed. It
+ * either invites the people on it or blocks them, chosen when it is created.
  * Attaching copies the numbers onto the auction, so nothing on this page can
  * change who is allowed to bid on an auction that is already running — see
  * src/lib/participant-lists.ts for why that matters.
@@ -57,10 +61,24 @@ import { maskPhone } from '@/lib/format';
 const ACCEPTED = '.csv,.txt,.tsv,.xlsx,.xlsm';
 const PAGE_SIZE = 50;
 
+const LIST_KINDS: Choice<ListMode>[] = [
+  {
+    value: 'RESTRICTED',
+    label: LIST_MODE_LABELS.RESTRICTED,
+    hint: 'Only the people on this list can bid.',
+  },
+  {
+    value: 'EXCLUDED',
+    label: LIST_MODE_LABELS.EXCLUDED,
+    hint: 'Everyone can bid except the people on this list.',
+  },
+];
+
 export interface ParticipantListRow {
   id: string;
   name: string;
   description: string;
+  eligibilityMode: ListMode;
   active: boolean;
   entryCount: number;
   auctionCount: number;
@@ -96,7 +114,14 @@ interface ImportResult {
   total: number;
 }
 
-const blankDetails = { id: '', name: '', description: '' };
+const blankDetails = {
+  id: '',
+  name: '',
+  description: '',
+  eligibilityMode: 'RESTRICTED' as ListMode,
+  /** Auctions already using the list, which is what fixes its kind. */
+  auctionCount: 0,
+};
 
 export function ParticipantListManager({
   lists,
@@ -144,6 +169,7 @@ export function ParticipantListManager({
         const body = new FormData();
         body.append('name', detailsForm.name);
         body.append('description', detailsForm.description);
+        body.append('eligibilityMode', detailsForm.eligibilityMode);
         body.append('file', createFile);
 
         const response = await fetch('/api/admin/participant-lists', { method: 'POST', body });
@@ -170,7 +196,11 @@ export function ParticipantListManager({
         {
           method: editing ? 'PATCH' : 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ name: detailsForm.name, description: detailsForm.description }),
+          body: JSON.stringify({
+            name: detailsForm.name,
+            description: detailsForm.description,
+            eligibilityMode: detailsForm.eligibilityMode,
+          }),
         },
         editing ? 'List updated' : 'List created'
       );
@@ -202,10 +232,11 @@ export function ParticipantListManager({
       <Alert className="mb-4">
         <Users className="h-4 w-4" />
         <AlertDescription className="text-xs">
-          Upload a roster once here, then pick it when you switch an auction to{' '}
-          <strong>Invited participants only</strong>. The numbers are copied onto the auction at
-          that moment, so editing a list later never changes who can bid on an auction that is
-          already running — the auction offers you a re-sync instead.
+          Upload a list once here, then pick it when you set up an auction. An{' '}
+          <strong>invited list</strong> lets only the people on it bid; a{' '}
+          <strong>blocked list</strong> lets everyone bid except the people on it. The numbers are
+          copied onto the auction at that moment, so editing a list later never changes who can bid
+          on an auction that is already running — the auction offers you a re-sync instead.
         </AlertDescription>
       </Alert>
 
@@ -214,6 +245,7 @@ export function ParticipantListManager({
           <thead className="border-b border-border bg-secondary/50 text-left">
             <tr>
               <th className="px-4 py-2.5 font-semibold">List</th>
+              <th className="px-4 py-2.5 font-semibold">Type</th>
               <th className="px-4 py-2.5 text-right font-semibold">Numbers</th>
               <th className="px-4 py-2.5 text-right font-semibold">Auctions</th>
               <th className="px-4 py-2.5 font-semibold">Last edited</th>
@@ -223,7 +255,7 @@ export function ParticipantListManager({
           <tbody className="divide-y divide-border">
             {lists.length === 0 && (
               <EmptyRow
-                colSpan={5}
+                colSpan={6}
                 message="No saved lists yet. Create one to stop re-uploading the same numbers for every auction."
               />
             )}
@@ -241,6 +273,9 @@ export function ParticipantListManager({
                   {list.description && (
                     <p className="text-xs text-muted-foreground">{list.description}</p>
                   )}
+                </td>
+                <td className="whitespace-nowrap px-4 py-2.5">
+                  <ListKindBadge eligibilityMode={list.eligibilityMode} />
                 </td>
                 <td className="px-4 py-2.5 text-right tabular-nums">
                   {list.entryCount === 0 ? (
@@ -264,13 +299,15 @@ export function ParticipantListManager({
                       <Button
                         variant="ghost"
                         size="sm"
-                        title="Rename"
-                        aria-label={`Rename ${list.name}`}
+                        title="Edit"
+                        aria-label={`Edit ${list.name}`}
                         onClick={() =>
                           setDetailsForm({
                             id: list.id,
                             name: list.name,
                             description: list.description,
+                            eligibilityMode: list.eligibilityMode,
+                            auctionCount: list.auctionCount,
                           })
                         }
                       >
@@ -336,8 +373,8 @@ export function ParticipantListManager({
             <DialogTitle>{detailsForm?.id ? 'Edit list' : 'New participant list'}</DialogTitle>
             <DialogDescription>
               {detailsForm?.id
-                ? 'Renaming a list does not touch any auction built from it.'
-                : 'Name the roster so it is recognisable when you attach it to an auction.'}
+                ? 'Editing a list here does not touch any auction built from it.'
+                : 'Name the list so it is recognisable when you attach it to an auction.'}
             </DialogDescription>
           </DialogHeader>
 
@@ -353,6 +390,25 @@ export function ParticipantListManager({
                 }
                 placeholder="Head office staff"
               />
+            </div>
+
+            <div className="space-y-1.5">
+              <p className="text-sm font-medium leading-none">What this list does</p>
+              <ChoiceGroup
+                label="What this list does"
+                value={detailsForm?.eligibilityMode ?? 'RESTRICTED'}
+                choices={LIST_KINDS}
+                disabled={(detailsForm?.auctionCount ?? 0) > 0}
+                onChange={(eligibilityMode) =>
+                  setDetailsForm((form) => (form ? { ...form, eligibilityMode } : form))
+                }
+              />
+              {(detailsForm?.auctionCount ?? 0) > 0 && (
+                <p className="text-xs text-muted-foreground">
+                  Fixed, because {detailsForm?.auctionCount} auction(s) already use this list.
+                  Create a new list to do the opposite.
+                </p>
+              )}
             </div>
 
             <div className="space-y-1.5">
@@ -438,6 +494,17 @@ export function ParticipantListManager({
         </AlertDialogContent>
       </AlertDialog>
     </>
+  );
+}
+
+function ListKindBadge({ eligibilityMode }: { eligibilityMode: ListMode }) {
+  const blocked = eligibilityMode === 'EXCLUDED';
+  const Icon = blocked ? Ban : Users;
+  return (
+    <Badge variant={blocked ? 'destructive' : 'secondary'}>
+      <Icon className="mr-1 h-3 w-3" />
+      {blocked ? 'Blocked' : 'Invited'}
+    </Badge>
   );
 }
 
@@ -585,7 +652,8 @@ function EntriesDialog({
           <DialogHeader>
             <DialogTitle>{list.name}</DialogTitle>
             <DialogDescription>
-              {listTotal.toLocaleString()} number(s) on this list.
+              {listTotal.toLocaleString()} number(s) on this{' '}
+              {list.eligibilityMode === 'EXCLUDED' ? 'blocked' : 'invited'} list.
               {list.auctionCount > 0 &&
                 ` ${list.auctionCount} auction(s) were built from it — their rosters are copies and do not change when you edit here.`}
             </DialogDescription>

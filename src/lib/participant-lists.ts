@@ -1,16 +1,23 @@
 import prisma from './prisma';
 import { createAuditLog } from './audit-log';
-import { importParticipants, type ImportSummary } from './eligibility';
+import { importParticipants, ParticipantListError, type ImportSummary } from './eligibility';
 import { withoutExisting, type ParsedList, type ParticipantEntry } from './eligibility-list';
+import { isListMode, type ListMode } from './types';
+
+export { ParticipantListError } from './eligibility';
 
 /**
  * Saved participant lists.
  *
- * A restricted auction admits only the phone numbers on its own list, and
- * before this that list had to be uploaded again for every auction — the same
- * staff roster or loyalty tier, re-imported each time. A saved list is uploaded
- * once under Content, alongside the terms versions, and attached to as many
- * auctions as you like.
+ * An auction can admit only the phone numbers on its own list, or everyone but
+ * them, and before this that list had to be uploaded again for every auction —
+ * the same staff roster or loyalty tier, re-imported each time. A saved list is
+ * uploaded once under Content, alongside the terms versions, and attached to as
+ * many auctions as you like.
+ *
+ * Each saved list is either an invited list or a blocked one, and carries that
+ * with it: attaching it puts the auction in the matching mode, so a list of
+ * people to keep out can never be mistaken for a guest list.
  *
  * Attaching *copies* the numbers onto the auction rather than leaving it
  * pointing here. That is the whole design decision, and it is deliberate:
@@ -39,21 +46,12 @@ export const MAX_LIST_ENTRIES = 50_000;
 const MAX_NAME_LENGTH = 120;
 const MAX_DESCRIPTION_LENGTH = 300;
 
-/** A failure with the status the route should return, so handlers stay thin. */
-export class ParticipantListError extends Error {
-  constructor(
-    message: string,
-    readonly status = 400
-  ) {
-    super(message);
-    this.name = 'ParticipantListError';
-  }
-}
-
 export interface ListSummary {
   id: string;
   name: string;
   description: string;
+  /** Whether attaching it invites the people on it or blocks them. */
+  eligibilityMode: ListMode;
   active: boolean;
   entryCount: number;
   /** Auctions whose roster was last taken from this list. */
@@ -84,6 +82,7 @@ export async function listSummaries(options: { activeOnly?: boolean } = {}): Pro
     id: row.id,
     name: row.name,
     description: row.description ?? '',
+    eligibilityMode: listModeOf(row),
     active: row.active,
     entryCount: row._count.entries,
     auctionCount: row._count.auctions,
@@ -91,6 +90,20 @@ export async function listSummaries(options: { activeOnly?: boolean } = {}): Pro
     createdAt: row.createdAt.toISOString(),
     updatedAt: row.updatedAt.toISOString(),
   }));
+}
+
+/** A stored list's kind. Lists that predate blocked ones are all invited lists. */
+export function listModeOf(list: { eligibilityMode: string }): ListMode {
+  return isListMode(list.eligibilityMode) ? list.eligibilityMode : 'RESTRICTED';
+}
+
+/** The kind a request asked for; an unknown one is refused rather than guessed. */
+export function cleanListMode(raw: unknown): ListMode {
+  if (raw === undefined || raw === null || raw === '') return 'RESTRICTED';
+  if (!isListMode(raw)) {
+    throw new ParticipantListError('Choose whether the list invites or blocks the people on it.');
+  }
+  return raw;
 }
 
 export function cleanName(raw: unknown): string {
@@ -107,12 +120,14 @@ export function cleanDescription(raw: unknown): string | null {
 export async function createList(input: {
   name: string;
   description: string | null;
+  eligibilityMode: ListMode;
   actor: { id: string; fullName: string };
 }): Promise<{ id: string }> {
   const list = await prisma.participantList.create({
     data: {
       name: input.name,
       description: input.description,
+      eligibilityMode: input.eligibilityMode,
       createdById: input.actor.id,
     },
     select: { id: true },
@@ -124,7 +139,7 @@ export async function createList(input: {
     action: 'PARTICIPANT_LIST_CREATED',
     entity: 'ParticipantList',
     entityId: list.id,
-    details: { name: input.name },
+    details: { name: input.name, eligibilityMode: input.eligibilityMode },
   });
 
   return list;
@@ -134,20 +149,41 @@ export async function updateList(input: {
   id: string;
   name?: string;
   description?: string | null;
+  eligibilityMode?: ListMode;
   active?: boolean;
   actor: { id: string; fullName: string };
 }): Promise<void> {
   const existing = await prisma.participantList.findUnique({
     where: { id: input.id },
-    select: { id: true, name: true, active: true },
+    select: {
+      id: true,
+      name: true,
+      active: true,
+      eligibilityMode: true,
+      _count: { select: { auctions: true } },
+    },
   });
   if (!existing) throw new ParticipantListError('That list no longer exists.', 404);
+
+  // The auctions keep their own copies either way, but their re-sync would then
+  // turn invited people into blocked ones, or the reverse.
+  if (
+    input.eligibilityMode !== undefined &&
+    input.eligibilityMode !== listModeOf(existing) &&
+    existing._count.auctions > 0
+  ) {
+    throw new ParticipantListError(
+      `"${existing.name}" is already used by ${existing._count.auctions} auction(s), so it cannot change between invited and blocked. Create a new list instead.`,
+      409
+    );
+  }
 
   await prisma.participantList.update({
     where: { id: input.id },
     data: {
       ...(input.name !== undefined ? { name: input.name } : {}),
       ...(input.description !== undefined ? { description: input.description } : {}),
+      ...(input.eligibilityMode !== undefined ? { eligibilityMode: input.eligibilityMode } : {}),
       ...(input.active !== undefined ? { active: input.active } : {}),
     },
   });
@@ -158,7 +194,11 @@ export async function updateList(input: {
     action: 'PARTICIPANT_LIST_UPDATED',
     entity: 'ParticipantList',
     entityId: input.id,
-    details: { name: input.name ?? existing.name, active: input.active ?? existing.active },
+    details: {
+      name: input.name ?? existing.name,
+      eligibilityMode: input.eligibilityMode ?? listModeOf(existing),
+      active: input.active ?? existing.active,
+    },
   });
 }
 
@@ -307,7 +347,7 @@ export async function importIntoList(input: {
 }
 
 /**
- * Copies a saved list onto an auction.
+ * Copies a saved list onto an auction, and puts the auction in the list's mode.
  *
  * The copy is what makes the auction's roster independent of later edits to the
  * list. `sourceListId` records which list was applied last, so the admin can
@@ -320,10 +360,10 @@ export async function applyListToAuction(input: {
   listId: string;
   mode: 'replace' | 'append';
   actor: { id: string; fullName: string };
-}): Promise<ImportSummary & { listId: string; listName: string }> {
+}): Promise<ImportSummary & { listId: string; listName: string; eligibilityMode: ListMode }> {
   const list = await prisma.participantList.findUnique({
     where: { id: input.listId },
-    select: { id: true, name: true },
+    select: { id: true, name: true, eligibilityMode: true },
   });
   if (!list) throw new ParticipantListError('That saved list no longer exists.', 404);
 
@@ -339,10 +379,12 @@ export async function applyListToAuction(input: {
     );
   }
 
+  const eligibilityMode = listModeOf(list);
   const summary = await importParticipants({
     auctionId: input.auctionId,
     entries,
     mode: input.mode,
+    eligibilityMode,
     source: 'LIST',
     actor: input.actor,
   });
@@ -361,6 +403,7 @@ export async function applyListToAuction(input: {
     details: {
       listId: list.id,
       listName: list.name,
+      eligibilityMode,
       mode: input.mode,
       added: summary.added,
       skipped: summary.skipped,
@@ -369,7 +412,7 @@ export async function applyListToAuction(input: {
     },
   });
 
-  return { ...summary, listId: list.id, listName: list.name };
+  return { ...summary, listId: list.id, listName: list.name, eligibilityMode };
 }
 
 export interface AttachedList {

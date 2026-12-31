@@ -56,6 +56,7 @@ export default async function NewAuctionPage() {
         participantLists={participantLists.map((list) => ({
           id: list.id,
           name: list.name,
+          eligibilityMode: list.eligibilityMode,
           entryCount: list.entryCount,
         }))}
         defaults={{

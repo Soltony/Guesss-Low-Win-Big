@@ -2,11 +2,11 @@ import prisma from './prisma';
 import { getSettings } from './settings';
 import { createAuditLog } from './audit-log';
 import { notify } from './notifications';
-import { copyParticipants } from './eligibility';
+import { copyParticipants, turnedAwayPhones } from './eligibility';
 import { toNum } from './format';
 import type { SettingsMap } from './settings';
 import type { ReauctionConfig } from './reauction-rules';
-import type { ReauctionState, SettlementActor } from './types';
+import { isListMode, type ReauctionState, type SettlementActor } from './types';
 import type { TxClient } from './db-lock';
 
 /**
@@ -431,8 +431,8 @@ export async function createReauction(
         displayOrder: parent.displayOrder,
         termsId: parent.termsId,
 
-        // A restricted round must not quietly reopen to everyone when it is
-        // re-run; the list itself is copied over below.
+        // A round with an invited or blocked list must not quietly reopen to
+        // everyone when it is re-run; the list itself is copied over below.
         eligibilityMode: parent.eligibilityMode,
 
         // The rules travel with the chain, so round 3 plays by the same terms
@@ -452,9 +452,9 @@ export async function createReauction(
       },
     });
 
-    // The invite list defines who the round is for, so it travels with the
-    // round itself — before any credit is granted against it.
-    if (created.eligibilityMode === 'RESTRICTED') {
+    // The list defines who the round is for, so it travels with the round
+    // itself — before any credit is granted against it.
+    if (isListMode(created.eligibilityMode)) {
       await copyParticipants(tx, parent.id, created.id, created.createdById);
     }
 
@@ -518,7 +518,7 @@ export async function createReauction(
 
   await notifyReauction({
     parent,
-    child: { id: child.id, code, endAt },
+    child: { id: child.id, code, endAt, eligibilityMode: child.eligibilityMode },
     participantIds: participants.map((p) => p.bidderId),
     paidByBidder,
     carryForward,
@@ -550,7 +550,7 @@ async function notifyReauction(input: {
     auctionType: string;
     reauctionAllowPreviousBidders: boolean;
   };
-  child: { id: string; code: string; endAt: Date };
+  child: { id: string; code: string; endAt: Date; eligibilityMode: string };
   participantIds: string[];
   paidByBidder: Map<string, number>;
   carryForward: boolean;
@@ -566,12 +566,19 @@ async function notifyReauction(input: {
       select: { id: true, phoneNumber: true, language: true },
     });
 
+    // Anyone the round's list turns away is not told to come and bid in it.
+    const turnedAway = await turnedAwayPhones(
+      input.child,
+      bidders.map((bidder) => bidder.phoneNumber)
+    );
+
     const fee = input.unitFee.toFixed(2);
     const deadline = input.child.endAt.toLocaleString('en-GB');
     const earned = input.parent.auctionType === 'EARNED';
     let sent = 0;
 
     for (const bidder of bidders) {
+      if (turnedAway.has(bidder.phoneNumber)) continue;
       const carried = input.carryForward ? (input.paidByBidder.get(bidder.id) ?? 0) : 0;
       const result = await notify({
         code: input.parent.reauctionAllowPreviousBidders

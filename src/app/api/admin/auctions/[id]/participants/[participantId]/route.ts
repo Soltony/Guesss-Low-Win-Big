@@ -5,7 +5,7 @@ import { createAuditLog } from '@/lib/audit-log';
 
 export const dynamic = 'force-dynamic';
 
-/** Removes one person from an auction's invited list. */
+/** Removes one person from an auction's invited or blocked list. */
 export async function DELETE(
   _req: NextRequest,
   { params }: { params: Promise<{ id: string; participantId: string }> }
