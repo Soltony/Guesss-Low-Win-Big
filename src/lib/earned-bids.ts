@@ -1674,7 +1674,8 @@ export async function earnedOverview() {
       where: { status: 'ACTIVE', remaining: { gt: 0 }, expiresAt: { lte: now } },
       _sum: { remaining: true },
     }),
-    prisma.earnedBidGrant.aggregate({
+    prisma.earnedBidGrant.groupBy({
+      by: ['source'],
       where: { createdAt: { gte: month } },
       _sum: { granted: true },
     }),
@@ -1693,10 +1694,18 @@ export async function earnedOverview() {
     }),
   ]);
 
+  // Rewards are counted apart. One can hand out more free bids in an afternoon
+  // than customers earn in a month, and would bury what the rules are bringing in.
+  const granted = { rewarded: 0, other: 0 };
+  for (const row of grantedMonth) {
+    granted[row.source === 'REWARD' ? 'rewarded' : 'other'] += row._sum.granted ?? 0;
+  }
+
   return {
     outstanding: outstanding._sum.remaining ?? 0,
     expiredUnused: expired._sum.remaining ?? 0,
-    grantedLast30Days: grantedMonth._sum.granted ?? 0,
+    grantedLast30Days: granted.other,
+    rewardedLast30Days: granted.rewarded,
     spentLast30Days: spentMonth,
     walletsWithBalance: wallets.length,
     eventsLast30Days: events.map((row) => ({

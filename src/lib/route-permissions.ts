@@ -50,13 +50,15 @@ export const ADMIN_ROUTES: AdminRoute[] = [
     // Free bids customers earn from deposits and referrals, spent on EARNED
     // auctions. Tabs are permissioned apart because they are different jobs:
     // setting what a deposit is worth is a business decision, adjusting one
-    // customer's balance is support, and reversing a partner's event is finance.
+    // customer's balance is support, rewarding many at once is marketing, and
+    // reversing a partner's event is finance.
     path: '/admin/earned-bids',
     label: 'Earned Bids',
     subModules: [
       { tab: 'rules', label: 'Earning rules' },
       { tab: 'events', label: 'Partner events' },
       { tab: 'wallets', label: 'Customer wallets' },
+      { tab: 'rewards', label: 'Rewards' },
       { tab: 'integration', label: 'Integration' },
     ],
   },

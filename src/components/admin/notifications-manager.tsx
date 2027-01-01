@@ -59,6 +59,7 @@ const PLACEHOLDERS: Record<string, string[]> = {
   WINNER_ANNOUNCED: ['title', 'code', 'amount', 'currency', 'deadline'],
   WINNER_REMINDER: ['code', 'deadline'],
   PRIZE_FULFILLED: ['code', 'title'],
+  EARNED_BIDS_REWARD: ['bank', 'bids', 'balance', 'validity'],
 };
 
 export function NotificationsManager({

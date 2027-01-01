@@ -14,10 +14,11 @@ export const EARNING_SOURCES = ['DEPOSIT', 'REFERRAL'] as const;
 export type EarningSource = (typeof EARNING_SOURCES)[number];
 
 /**
- * Where a batch of free bids came from. MANUAL is an operator's adjustment;
- * RETURNED gives back free bids played on an auction that was then cancelled.
+ * Where a batch of free bids came from. MANUAL is an operator's adjustment to
+ * one wallet; REWARD is an approved reward to a list of customers; RETURNED
+ * gives back free bids played on an auction that was then cancelled.
  */
-export const GRANT_SOURCES = ['DEPOSIT', 'REFERRAL', 'MANUAL', 'RETURNED'] as const;
+export const GRANT_SOURCES = ['DEPOSIT', 'REFERRAL', 'MANUAL', 'RETURNED', 'REWARD'] as const;
 export type GrantSource = (typeof GRANT_SOURCES)[number];
 
 /** The partner systems allowed to notify us, one per source. */

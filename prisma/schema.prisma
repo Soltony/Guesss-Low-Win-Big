@@ -644,10 +644,10 @@ model EarningEvent {
   @@index([ruleId])
 }
 
-// A batch of free bids in one customer's wallet: what one event, or one manual
-// adjustment, put there. The wallet is keyed by phone number rather than by
-// bidder, so bids earned before someone first opens GuessLow are waiting for
-// them when they do.
+// A batch of free bids in one customer's wallet: what one event, one manual
+// adjustment or one reward put there. The wallet is keyed by phone number
+// rather than by bidder, so bids earned before someone first opens GuessLow
+// are waiting for them when they do.
 //
 // Spent like BidCredit — a conditional `remaining > 0` decrement — so two bids
 // racing for the last free bid can never both have it. Each batch carries the
@@ -655,7 +655,7 @@ model EarningEvent {
 model EarnedBidGrant {
   id          String @id @default(cuid())
   phoneNumber String
-  source      String // DEPOSIT | REFERRAL | MANUAL | RETURNED
+  source      String // DEPOSIT | REFERRAL | MANUAL | RETURNED | REWARD
   status      String @default("ACTIVE") // ACTIVE | REVOKED
 
   granted   Int
@@ -672,7 +672,11 @@ model EarnedBidGrant {
   ruleId  String?
   rule    EarningRule?  @relation(fields: [ruleId], references: [id], onDelete: NoAction, onUpdate: NoAction)
 
-  // Manual adjustments: why, and who.
+  // The approved reward this batch came from, when source is REWARD.
+  rewardId String?
+  reward   EarnedBidReward? @relation(fields: [rewardId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+
+  // Manual adjustments and rewards: why, and who.
   note        String? @db.NVarChar(500)
   createdById String?
   createdBy   User?   @relation("EarnedGrantCreatedBy", fields: [createdById], references: [id], onDelete: NoAction, onUpdate: NoAction)
@@ -685,8 +689,50 @@ model EarnedBidGrant {
   @@index([phoneNumber, status])
   @@index([eventId])
   @@index([ruleId])
+  @@index([rewardId])
   @@index([createdById])
   @@index([expiresAt])
+}
+
+// Free bids an operator wants to give customers directly, outside the earning
+// rules: the same number to everyone on a list of phone numbers.
+//
+// Never applied by the person who asks for it. The PendingChange holds the
+// status, the maker and the checker; this row holds what was asked for. The
+// recipients are fixed when it is requested, so the list a checker opens is
+// exactly the list that gets credited.
+model EarnedBidReward {
+  id              String @id @default(cuid())
+  reason          String @db.NVarChar(500)
+  bidsPerCustomer Int
+
+  changeId String        @unique
+  change   PendingChange @relation(fields: [changeId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+
+  // Approved, and some of the customers have yet to be told. Cleared once
+  // every recipient's `notifiedAt` is set.
+  messagesDue Boolean @default(false)
+
+  createdAt DateTime @default(now())
+
+  recipients EarnedBidRewardRecipient[]
+  grants     EarnedBidGrant[]
+
+  @@index([createdAt])
+}
+
+model EarnedBidRewardRecipient {
+  id          String          @id @default(cuid())
+  rewardId    String
+  reward      EarnedBidReward @relation(fields: [rewardId], references: [id], onDelete: Cascade)
+  phoneNumber String // 251XXXXXXXXX, the wallet's key
+  fullName    String? // as supplied with the list, for the checker to read
+  // Set just before the customer's message goes out, so two processes working
+  // through the same reward never text anyone twice.
+  notifiedAt  DateTime?
+
+  @@unique([rewardId, phoneNumber])
+  @@index([phoneNumber])
 }
 
 // Ranked snapshot of the unique bids, written once at settlement.
@@ -849,6 +895,9 @@ model PendingChange {
   approvedBy   User?    @relation("ChangeApprovedBy", fields: [approvedById], references: [id], onDelete: NoAction, onUpdate: NoAction)
   createdAt   DateTime  @default(now())
   decidedAt   DateTime?
+
+  // The reward this request asks for, when it is one.
+  earnedReward EarnedBidReward?
 
   @@index([status])
   @@index([entityType, entityId])

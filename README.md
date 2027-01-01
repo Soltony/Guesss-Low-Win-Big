@@ -455,6 +455,22 @@ number, or their phone) — so a partner retry can never grant twice.
 Changes to rules, manual wallet adjustments and deposit reversals go through
 maker-checker while `security.requireApprovalForEarnedBids` is on (the default).
 
+**Rewards** are free bids operators give away themselves, outside the earning
+rules. *Earned Bids → Rewards → Reward customers* takes a list of mobile numbers
+(typed, or a CSV or XLSX file, up to 10,000), how many free bids each customer
+gets, and a reason:
+
+- A reward is always maker-checker. The setting above does not switch that off,
+  because one list credits thousands of customers.
+- The customers are fixed when it is requested, so the list an approver opens or
+  downloads is exactly the list that gets credited.
+- They are credited in the same transaction that records the approval: everyone
+  or no one, and never twice.
+- Customers are then told by SMS (`EARNED_BIDS_REWARD`), in the background, while
+  `notifications.onEarnedBids` is on.
+- Rewards ignore the earning caps and work while earning is switched off. Their
+  validity is the same as for earned free bids.
+
 How free bids behave:
 
 - The wallet is keyed by phone number, so bids earned before a customer
@@ -474,8 +490,8 @@ In the mini-app the balance shows in the top bar and on the profile.
 Auction cards and pages mark earned auctions, and `/free-bids` lists the
 balance, expiry, how to earn more, the history of every batch and the earned
 auctions open now. Operators have **Earned Bids** in the console: rules,
-partner events (with reversal), customer wallets (with manual adjustments) and
-the integration status.
+partner events (with reversal), customer wallets (with manual adjustments),
+rewards and the integration status.
 
 ---
 
@@ -484,9 +500,10 @@ the integration status.
 One pass — `runMaintenance()` in `src/lib/maintenance.ts` — advances
 `SCHEDULED → LIVE → ENDED`, voids unpaid bids past their timeout, auto-settles
 ended auctions past the grace period, opens re-auction rounds for the ones with
-no valid winner, notifies winners and carried-forward bidders, and sends
-"ending soon" reminders. Every step is idempotent — a missed or duplicated pass
-is harmless, and so is running two drivers at once.
+no valid winner, notifies winners and carried-forward bidders, sends "ending
+soon" reminders, and finishes any reward messages a restart cut short. Every
+step is idempotent — a missed or duplicated pass is harmless, and so is running
+two drivers at once.
 
 Three things drive it, deliberately overlapping:
 
@@ -525,6 +542,7 @@ monitoring still sees every tick.
 | **Images** | Every artwork field takes a device upload (drag-and-drop or file picker) or a pasted URL |
 | **Content** | Home banners and versioned terms & conditions |
 | **Bidders** | Customer accounts, activity, and suspend/block moderation |
+| **Earned Bids** | Earning rules, partner events, customer wallets, rewards to a list of customers, and the integration status |
 | **Notifications** | Editable EN/AM message templates and the delivery log |
 | **Approvals** | Maker-checker queue with a field-level diff |
 | **Reports** | Fee income vs prize cost per auction, category breakdown, CSV export |
@@ -588,9 +606,10 @@ Seeded roles: **Super Admin** (bypasses all checks), **Auction Manager**,
 changes, and manually confirming payments.
 
 **Earned Bids** (`earned-bids`, with tabs `rules`, `events`, `wallets`,
-`integration`) is seeded as: Auction Manager read/create/update, Approver
-read/approve, Finance read plus update on *Partner events* (deposit
-reversals), Support and Auditor read.
+`rewards`, `integration`) is seeded as: Auction Manager read/create/update,
+Approver read/approve, Finance read plus update on *Partner events* (deposit
+reversals), Support and Auditor read. Requesting a reward takes `create` on
+*Rewards*; deciding it takes `approve` on **Approvals**.
 
 ---
 
@@ -638,6 +657,8 @@ src/
     reauction.ts         # re-auction rounds, carried-forward bid credits, lineage
     earned-rules.ts      # pure earning rules, caps, expiry, spend order (no DB)
     earned-bids.ts       # earned free bids: partner events, wallet, spend/return
+    earned-reward-rules.ts # pure reward rules: terms, recipients, limits (no DB)
+    earned-rewards.ts    # free bids given to a list of customers, once approved
     integration-auth.ts  # partner API keys, HMAC signatures, IP allowlists
     integration-route.ts # the shared handler behind /api/integrations/*
     bidding.ts           # bid validation, caps, placement, confirmation

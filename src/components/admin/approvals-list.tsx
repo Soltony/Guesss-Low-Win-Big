@@ -75,6 +75,8 @@ function entityHref(change: ChangeRow) {
       return '/admin/earned-bids?tab=rules';
     case 'EarnedBidWallet':
       return `/admin/earned-bids?tab=wallets&phone=${encodeURIComponent(change.entityId)}`;
+    case 'EarnedBidReward':
+      return `/admin/earned-bids?tab=rewards&reward=${encodeURIComponent(change.entityId)}`;
     case 'EarningEvent':
       return '/admin/earned-bids?tab=events';
     default:

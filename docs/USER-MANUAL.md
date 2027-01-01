@@ -887,6 +887,38 @@ winning amount.
 
 Every moderation action records who did it and why.
 
+### Rewarding customers with free bids
+
+Customers earn free bids from deposits and referrals, and spend them on earned auctions.
+You can also give free bids away yourself, to one customer or to as many as 10,000 at
+once, under **Earned Bids → Rewards**.
+
+**To reward customers:**
+
+1. Select **Reward customers**.
+2. Type the mobile numbers, one on each line, or choose a `.csv`, `.txt` or `.xlsx` file.
+   A name after the number is optional.
+3. Enter how many free bids each customer gets, and the reason. The approver reads the
+   reason. Customers never see it.
+4. Select **Review**, then check the customers, the total, and any rows that were left
+   out. Nothing has been sent yet.
+5. Select **Send for approval**.
+
+The reward now waits in [Approvals](#23-approvals). When a second admin approves it,
+everyone on the list is credited at once and told by SMS. If it is rejected, nobody
+receives anything.
+
+The **Rewards** tab lists every reward: who asked for it, who decided it, and how many of
+its free bids have been played. **View** shows each customer, and **Download the
+customers** saves the list so an approver can compare it with the original.
+
+> **A reward always needs a second admin**, even when maker-checker on earned bids is
+> switched off in Settings.
+
+Customers who have never opened GuessLow can be rewarded too: their free bids are waiting
+when they do. To add or take back free bids for one customer only, you can also open their
+wallet under **Earned Bids → Customer wallets**.
+
 ---
 
 ## 22. Notifications
@@ -930,7 +962,12 @@ and **Withdrawn**; the chips below them filter the list.
 of what would change, and **Approve** or **Reject**.
 
 Maker-checker can be switched on independently for publishing auctions, changing
-sensitive settings, and settling auctions (**Settings → Security & Governance**).
+sensitive settings, settling auctions, and changing earned bids
+(**Settings → Security & Governance**).
+[Rewards](#rewarding-customers-with-free-bids) always need approval.
+
+**To take back your own request:** select **Withdraw** while it is still pending. Your role
+needs the *Update* right on Approvals for this.
 
 > **Nobody can approve their own request.** The `approve` right is a second pair of eyes,
 > and the platform enforces that literally.
@@ -1240,6 +1277,7 @@ All templates are bilingual and editable under **Notifications → Templates**.
 | `PRIZE_FULFILLED` | A prize has been delivered |
 | `AUCTION_REAUCTIONED` | A new round has opened, with how many paid bids carried over |
 | `REAUCTION_EXCLUDED` | A new round has opened that the recipient may not take part in |
+| `EARNED_BIDS_REWARD` | A reward of free bids has been approved |
 
 ---
 

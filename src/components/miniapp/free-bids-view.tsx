@@ -39,12 +39,15 @@ const SOURCE_LABELS: Record<string, TranslationKey> = {
   DEPOSIT: 'earned.source.DEPOSIT',
   REFERRAL: 'earned.source.REFERRAL',
   MANUAL: 'earned.source.MANUAL',
+  // To the customer both are a bonus from us; only the console tells them apart.
+  REWARD: 'earned.source.MANUAL',
   RETURNED: 'earned.source.RETURNED',
 };
 
 const SOURCE_DETAILS: Record<string, TranslationKey> = {
   REFERRAL: 'earned.detail.referral',
   MANUAL: 'earned.detail.manual',
+  REWARD: 'earned.detail.manual',
   RETURNED: 'earned.detail.returned',
 };
 

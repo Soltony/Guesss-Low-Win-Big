@@ -9,13 +9,14 @@ import { StatusBadge } from '@/components/admin/status-badge';
 import { EarnedTabs } from '@/components/admin/earned-bids/earned-tabs';
 import { EarningRulesPanel } from '@/components/admin/earned-bids/rules-panel';
 import { ReverseDepositButton } from '@/components/admin/earned-bids/event-actions';
+import { RewardCustomersButton } from '@/components/admin/earned-bids/reward-customers';
 import { WalletAdjustButtons } from '@/components/admin/earned-bids/wallet-adjust';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { getCurrentUser } from '@/lib/session';
-import { readableTabs, type TabPermission } from '@/lib/permissions';
+import { hasPermission, readableTabs, type TabPermission } from '@/lib/permissions';
 import { getSettings } from '@/lib/settings';
 import { normalizePhone, parseEthiopianMobile, toNum } from '@/lib/format';
 import {
@@ -28,6 +29,8 @@ import {
   walletGrants,
   type EarnedConfig,
 } from '@/lib/earned-bids';
+import { counted, type RewardEffects } from '@/lib/earned-reward-rules';
+import { listRewards, rewardDetail, rewardEffects, type RewardView } from '@/lib/earned-rewards';
 import { EARNING_EVENT_STATUSES, EARNING_SOURCES, ruleIsLive } from '@/lib/earned-rules';
 import { partnerStatuses } from '@/lib/integration-auth';
 
@@ -43,7 +46,13 @@ type Params = {
   status?: string;
   page?: string;
   phone?: string;
+  reward?: string;
 };
+
+/** The page of one tab's table. The address holds a single `page`, and it belongs to the open tab. */
+function pageOf(params: Params, tab: string): number {
+  return params.tab === tab ? Math.max(1, Math.trunc(Number(params.page)) || 1) : 1;
+}
 
 function dateTime(value: Date | string | null | undefined) {
   return value ? new Date(value).toLocaleString('en-GB') : '—';
@@ -71,13 +80,19 @@ export default async function EarnedBidsPage({
   if (tab('rules')) panels.rules = await rulesPanel(tab('rules')!, config, approvalRequired);
   if (tab('events')) panels.events = await eventsPanel(params, tab('events')!, approvalRequired);
   if (tab('wallets')) panels.wallets = await walletsPanel(params, tab('wallets')!, approvalRequired);
+  if (tab('rewards')) {
+    panels.rewards = await rewardsPanel(params, tab('rewards')!, {
+      wallets: Boolean(tab('wallets')),
+      approvals: hasPermission(user, 'approvals', 'read'),
+    });
+  }
   if (tab('integration')) panels.integration = await integrationPanel(config);
 
   return (
     <>
       <PageHeader
         title="Earned Bids"
-        description="Free bids customers earn from deposits and referrals, and spend on earned auctions."
+        description="Free bids customers earn from deposits and referrals or are given as rewards, and spend on earned auctions."
         actions={
           <Button asChild variant="outline" size="sm">
             <Link href="/admin/settings">Programme settings</Link>
@@ -103,7 +118,12 @@ export default async function EarnedBidsPage({
         <StatCard
           label="Earned · 30 days"
           value={overview.grantedLast30Days.toLocaleString()}
-          hint={`${granted30} of ${events30} event(s) earned bids`}
+          hint={
+            `${granted30} of ${events30} event(s) earned bids` +
+            (overview.rewardedLast30Days > 0
+              ? ` · ${overview.rewardedLast30Days.toLocaleString()} more given as rewards`
+              : '')
+          }
           tone="success"
         />
         <StatCard label="Played · 30 days" value={overview.spentLast30Days.toLocaleString()} />
@@ -167,7 +187,7 @@ async function rulesPanel(perm: TabPermission, config: EarnedConfig, approvalReq
 // --------------------------------------
 
 async function eventsPanel(params: Params, perm: TabPermission, approvalRequired: boolean) {
-  const page = Math.max(1, Number(params.page) || 1);
+  const page = pageOf(params, 'events');
   const source = EARNING_SOURCES.includes(params.source as any) ? params.source : undefined;
   const status = EARNING_EVENT_STATUSES.includes(params.status as any) ? params.status : undefined;
   const q = params.q?.trim();
@@ -381,6 +401,7 @@ const GRANT_SOURCE_LABELS: Record<string, string> = {
   DEPOSIT: 'Deposit',
   REFERRAL: 'Referral',
   MANUAL: 'Manual',
+  REWARD: 'Reward',
   RETURNED: 'Returned',
 };
 
@@ -632,6 +653,250 @@ async function walletsPanel(params: Params, perm: TabPermission, approvalRequire
           </TableCard>
         </div>
       </div>
+    </>
+  );
+}
+
+// --------------------------------------
+// REWARDS
+// --------------------------------------
+
+/** Who decided a reward and when, or what it is waiting for. */
+function RewardDecision({ reward }: { reward: RewardView }) {
+  return (
+    <>
+      <StatusBadge status={reward.status} />
+      <p className="mt-1 text-xs text-muted-foreground">
+        {reward.status === 'PENDING'
+          ? 'Waiting for a second admin'
+          : [reward.decidedBy, dateTime(reward.decidedAt)].filter(Boolean).join(' · ')}
+      </p>
+      {reward.comment && <p className="mt-1 text-xs text-muted-foreground">“{reward.comment}”</p>}
+    </>
+  );
+}
+
+async function rewardsPanel(
+  params: Params,
+  perm: TabPermission,
+  can: { wallets: boolean; approvals: boolean }
+) {
+  const page = pageOf(params, 'rewards');
+  if (params.reward) {
+    const detail = await rewardDetail(params.reward, page, PAGE_SIZE);
+    if (detail) {
+      const effects = detail.reward.status === 'PENDING' ? await rewardEffects() : null;
+      return rewardPage(detail, page, can, effects);
+    }
+  }
+
+  const { rewards, total } = await listRewards(page, PAGE_SIZE);
+
+  return (
+    <>
+      <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
+        <p className="max-w-2xl text-sm text-muted-foreground">
+          Free bids you give customers yourselves, outside the earning rules. Every reward waits for
+          a second admin, and no wallet changes until they approve it.
+        </p>
+        {perm.canCreate && <RewardCustomersButton />}
+      </div>
+
+      {params.reward && (
+        <p className="mb-3 text-sm text-destructive">That reward could not be found.</p>
+      )}
+
+      <TableCard>
+        <table className="w-full min-w-[980px] text-sm">
+          <thead className="border-b border-border bg-secondary/50 text-left">
+            <tr>
+              <th className="px-4 py-2.5 font-semibold">Requested</th>
+              <th className="px-4 py-2.5 font-semibold">Reason</th>
+              <th className="px-4 py-2.5 text-right font-semibold">Customers</th>
+              <th className="px-4 py-2.5 text-right font-semibold">Free bids each</th>
+              <th className="px-4 py-2.5 text-right font-semibold">Total</th>
+              <th className="px-4 py-2.5 text-right font-semibold">Played</th>
+              <th className="px-4 py-2.5 font-semibold">Decision</th>
+              <th className="px-4 py-2.5" />
+            </tr>
+          </thead>
+          <tbody className="divide-y divide-border">
+            {rewards.length === 0 && (
+              <EmptyRow colSpan={8} message="No customers have been rewarded this way yet." />
+            )}
+            {rewards.map((reward) => (
+              <tr key={reward.id} className="align-top hover:bg-secondary/30">
+                <td className="px-4 py-2.5 text-xs text-muted-foreground">
+                  {dateTime(reward.requestedAt)}
+                  <span className="block">by {reward.requestedBy}</span>
+                </td>
+                <td className="max-w-[280px] break-words px-4 py-2.5">{reward.reason}</td>
+                <td className="px-4 py-2.5 text-right tabular-nums">
+                  {reward.customers.toLocaleString()}
+                </td>
+                <td className="px-4 py-2.5 text-right tabular-nums">
+                  {reward.bidsPerCustomer.toLocaleString()}
+                </td>
+                <td className="px-4 py-2.5 text-right font-semibold tabular-nums">
+                  {(reward.customers * reward.bidsPerCustomer).toLocaleString()}
+                </td>
+                <td className="px-4 py-2.5 text-right tabular-nums">
+                  {reward.status === 'APPROVED' ? reward.played.toLocaleString() : '—'}
+                </td>
+                <td className="max-w-[240px] px-4 py-2.5">
+                  <RewardDecision reward={reward} />
+                </td>
+                <td className="px-4 py-2.5 text-right">
+                  <Button asChild variant="outline" size="sm">
+                    <Link href={`/admin/earned-bids?tab=rewards&reward=${reward.id}`}>View</Link>
+                  </Button>
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+        <Pager
+          page={page}
+          pageSize={PAGE_SIZE}
+          total={total}
+          basePath="/admin/earned-bids"
+          params={{ tab: 'rewards' }}
+        />
+      </TableCard>
+    </>
+  );
+}
+
+/** One reward: what was asked for, what became of it, and everyone it is for. */
+function rewardPage(
+  { reward, recipients }: NonNullable<Awaited<ReturnType<typeof rewardDetail>>>,
+  page: number,
+  can: { wallets: boolean; approvals: boolean },
+  /** What approving it would bring with it, while that is still to be decided. */
+  effects: RewardEffects | null
+) {
+  const approved = reward.status === 'APPROVED';
+  const total = reward.customers * reward.bidsPerCustomer;
+  const columns = approved ? 5 : 3;
+
+  return (
+    <>
+      <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
+        <Button asChild variant="ghost" size="sm">
+          <Link href="/admin/earned-bids?tab=rewards">← All rewards</Link>
+        </Button>
+        <div className="flex flex-wrap gap-2">
+          <Button asChild variant="outline" size="sm">
+            <a href={`/api/admin/earned-bids/rewards/${reward.id}`} download>
+              Download the customers
+            </a>
+          </Button>
+          {reward.status === 'PENDING' && can.approvals && (
+            <Button asChild size="sm">
+              <Link href="/admin/approvals">Open Approvals</Link>
+            </Button>
+          )}
+        </div>
+      </div>
+
+      <div className="mb-5 grid gap-4 rounded-xl border border-border bg-card p-4 md:grid-cols-[1fr_auto]">
+        <div className="min-w-0">
+          <p className="text-lg font-semibold">
+            {counted(reward.bidsPerCustomer, 'free bid')} each for {counted(reward.customers, 'customer')}
+          </p>
+          <p className="mt-1 break-words text-sm">{reward.reason}</p>
+          <p className="mt-2 text-xs text-muted-foreground">
+            Requested by {reward.requestedBy} · {dateTime(reward.requestedAt)}
+          </p>
+          <div className="mt-3">
+            <RewardDecision reward={reward} />
+          </div>
+          {effects && (
+            <p className="mt-1 text-xs text-muted-foreground">
+              Once approved, the free bids{' '}
+              {effects.validityDays > 0
+                ? `last ${counted(effects.validityDays, 'day')}`
+                : 'never expire'}
+              , and {effects.notifies ? 'each customer is told by SMS' : 'no SMS is sent'}.
+            </p>
+          )}
+        </div>
+        <dl className="flex gap-6 text-right">
+          <div className="flex flex-col-reverse justify-end">
+            <dt className="text-xs text-muted-foreground">Free bids in total</dt>
+            <dd className="text-2xl font-bold tabular-nums">{total.toLocaleString()}</dd>
+          </div>
+          {approved && (
+            <div className="flex flex-col-reverse justify-end">
+              <dt className="text-xs text-muted-foreground">Played so far</dt>
+              <dd className="text-2xl font-bold tabular-nums">{reward.played.toLocaleString()}</dd>
+            </div>
+          )}
+        </dl>
+      </div>
+
+      <TableCard>
+        <table className="w-full min-w-[640px] text-sm">
+          <thead className="border-b border-border bg-secondary/50 text-left">
+            <tr>
+              <th className="px-4 py-2.5 font-semibold">Customer</th>
+              <th className="px-4 py-2.5 font-semibold">Name on the list</th>
+              <th className="px-4 py-2.5 font-semibold">On GuessLow</th>
+              {approved && (
+                <>
+                  <th className="px-4 py-2.5 text-right font-semibold">Played</th>
+                  <th className="px-4 py-2.5 text-right font-semibold">Left</th>
+                </>
+              )}
+            </tr>
+          </thead>
+          <tbody className="divide-y divide-border">
+            {recipients.length === 0 && <EmptyRow colSpan={columns} message="No customers on this page." />}
+            {recipients.map(({ phoneNumber, fullName, bidder, grant }) => (
+              <tr key={phoneNumber} className="hover:bg-secondary/30">
+                <td className="px-4 py-2.5 font-mono text-xs">
+                  {can.wallets ? (
+                    <Link
+                      href={`/admin/earned-bids?tab=wallets&phone=${phoneNumber}`}
+                      className="hover:text-primary"
+                    >
+                      {phoneNumber}
+                    </Link>
+                  ) : (
+                    phoneNumber
+                  )}
+                </td>
+                <td className="px-4 py-2.5">{fullName ?? '—'}</td>
+                <td className="px-4 py-2.5 text-xs">
+                  {bidder ? (
+                    <>
+                      {bidder.fullName || 'Registered'}
+                      {bidder.status !== 'ACTIVE' && <StatusBadge status={bidder.status} className="ml-2" />}
+                    </>
+                  ) : (
+                    <span className="text-muted-foreground">Not yet</span>
+                  )}
+                </td>
+                {approved && (
+                  <>
+                    <td className="px-4 py-2.5 text-right tabular-nums">{grant?.consumed ?? 0}</td>
+                    <td className="px-4 py-2.5 text-right font-semibold tabular-nums">
+                      {grant?.remaining ?? 0}
+                    </td>
+                  </>
+                )}
+              </tr>
+            ))}
+          </tbody>
+        </table>
+        <Pager
+          page={page}
+          pageSize={PAGE_SIZE}
+          total={reward.customers}
+          basePath="/admin/earned-bids"
+          params={{ tab: 'rewards', reward: reward.id }}
+        />
+      </TableCard>
     </>
   );
 }

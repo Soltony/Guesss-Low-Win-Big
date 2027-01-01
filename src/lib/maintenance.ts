@@ -7,6 +7,7 @@ import {
 } from './auction-engine';
 import { getSettings } from './settings';
 import { notify } from './notifications';
+import { startRewardMessages } from './earned-rewards';
 import { createAuditLog } from './audit-log';
 import { toNum } from './format';
 
@@ -111,6 +112,11 @@ export async function runMaintenance(
   const endingSoonNotified = settings['notifications.onAuctionEnding']
     ? await notifyEndingSoon()
     : 0;
+
+  // Normally sent as soon as a reward is approved; this picks up any the server
+  // stopped in the middle of. Not awaited: a reward can owe thousands of
+  // messages, and the next pass has auctions to settle.
+  startRewardMessages();
 
   const summary: MaintenanceSummary = {
     trigger,

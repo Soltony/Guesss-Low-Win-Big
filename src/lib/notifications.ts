@@ -21,6 +21,7 @@ export const TEMPLATE_CODES = {
   PRIZE_FULFILLED: 'PRIZE_FULFILLED',
   EARNED_BIDS_DEPOSIT: 'EARNED_BIDS_DEPOSIT',
   EARNED_BIDS_REFERRAL: 'EARNED_BIDS_REFERRAL',
+  EARNED_BIDS_REWARD: 'EARNED_BIDS_REWARD',
   EARNED_AUCTION_REAUCTIONED: 'EARNED_AUCTION_REAUCTIONED',
   EARNED_REAUCTION_EXCLUDED: 'EARNED_REAUCTION_EXCLUDED',
 } as const;
@@ -67,12 +68,12 @@ export async function notify(input: NotifyInput): Promise<{ sent: boolean; reaso
     const source = lang === 'am' && template.bodyAm ? template.bodyAm : template.bodyEn;
 
     const secret = input.secretVars ?? {};
-    const body = render(source, { ...(input.vars ?? {}), ...secret });
+    const body = render(source, { ...(input.vars ?? {}), ...secret }).trim();
     const loggedBody = Object.keys(secret).length
       ? render(source, {
           ...(input.vars ?? {}),
           ...Object.fromEntries(Object.keys(secret).map((key) => [key, MASKED_AMOUNT])),
-        })
+        }).trim()
       : body;
 
     const log = await prisma.notificationLog.create({
@@ -230,6 +231,17 @@ export const DEFAULT_TEMPLATES: {
       'GuessLow: someone you referred just opened an account — you earned {bids} free bid(s). You now have {balance} free bid(s) to play on earned auctions. Valid until {expiry}.',
     bodyAm:
       'GuessLow: የጋበዙት ሰው አካውንት ከፍቷል — {bids} ነፃ ጨረታ አግኝተዋል። አሁን በነፃ ጨረታዎች ላይ የሚጠቀሙበት {balance} ነፃ ጨረታ አለዎት። የሚያገለግለው እስከ {expiry} ድረስ ነው።',
+  },
+  {
+    // {validity} is a whole sentence, "Valid until …", and empty when free bids
+    // never expire, so the message never says "Valid until —".
+    code: 'EARNED_BIDS_REWARD',
+    name: 'Free bids given as a reward',
+    channel: 'SMS',
+    bodyEn:
+      'GuessLow: {bank} has rewarded you with {bids} free bid(s). You now have {balance} free bid(s) to play on earned auctions. {validity}',
+    bodyAm:
+      'GuessLow: {bank} {bids} ነፃ ጨረታ ሸልሞዎታል። አሁን በነፃ ጨረታዎች ላይ የሚጠቀሙበት {balance} ነፃ ጨረታ አለዎት። {validity}',
   },
   {
     code: 'EARNED_AUCTION_REAUCTIONED',

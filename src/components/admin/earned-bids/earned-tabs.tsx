@@ -1,7 +1,7 @@
 'use client';
 
 import { useSearchParams } from 'next/navigation';
-import { Gift, PlugZap, ScrollText, Wallet } from 'lucide-react';
+import { Award, Gift, PlugZap, ScrollText, Wallet } from 'lucide-react';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import type { TabPermission } from '@/lib/permissions';
 
@@ -9,6 +9,7 @@ const TAB_ICONS: Record<string, typeof Gift> = {
   rules: Gift,
   events: ScrollText,
   wallets: Wallet,
+  rewards: Award,
   integration: PlugZap,
 };
 

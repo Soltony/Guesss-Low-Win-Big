@@ -1,8 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import prisma from '@/lib/prisma';
 import { isGuardFailure, jsonError, readJsonBody, requirePermission } from '@/lib/api';
-import { decideChange } from '@/lib/approvals';
-import { createAuditLog } from '@/lib/audit-log';
+import { decideChange, withdrawChange } from '@/lib/approvals';
 
 export const dynamic = 'force-dynamic';
 
@@ -28,10 +27,8 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
       return jsonError(`This request was already ${change.status.toLowerCase()}.`, 409);
     }
 
-    await prisma.pendingChange.update({
-      where: { id },
-      data: { status: 'CANCELLED', decidedAt: new Date(), comment },
-    });
+    const withdrawn = await withdrawChange(id, user, comment);
+    if (!withdrawn.ok) return jsonError(withdrawn.message, 409);
 
     // A withdrawn publish leaves the auction stuck in PENDING_APPROVAL.
     if (change.entityType === 'Auction' && change.action === 'PUBLISH' && change.entityId) {
@@ -40,16 +37,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
         .catch(() => null);
     }
 
-    await createAuditLog({
-      actorId: user.id,
-      actorName: user.fullName,
-      action: 'CHANGE_WITHDRAWN',
-      entity: change.entityType,
-      entityId: change.entityId ?? undefined,
-      details: { changeId: id, comment },
-    });
-
-    return NextResponse.json({ ok: true, message: 'Request withdrawn.' });
+    return NextResponse.json({ ok: true, message: withdrawn.message });
   }
 
   if (decision !== 'APPROVED' && decision !== 'REJECTED') {

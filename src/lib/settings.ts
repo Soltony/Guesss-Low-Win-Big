@@ -772,7 +772,7 @@ export const SETTING_DEFINITIONS: SettingDefinition[] = [
     key: 'notifications.onEarnedBids',
     label: 'Notify when free bids are earned',
     description:
-      'Text the customer when a deposit or a referral earns them free bids, with their new balance — the message that brings them into GuessLow to play.',
+      'Text the customer when a deposit, a referral or a reward gives them free bids, with their new balance — the message that brings them into GuessLow to play.',
     category: 'notifications',
     type: 'boolean',
     default: true,
@@ -857,7 +857,7 @@ export const SETTING_DEFINITIONS: SettingDefinition[] = [
     key: 'security.requireApprovalForEarnedBids',
     label: 'Maker-checker on earned bids',
     description:
-      'Creating, editing or removing an earning rule, and adding free bids to or taking them from a customer, require a second approver.',
+      'Creating, editing or removing an earning rule, and adding free bids to or taking them from one customer’s wallet, require a second approver. Rewards always do, even with this off.',
     category: 'security',
     type: 'boolean',
     default: true,
